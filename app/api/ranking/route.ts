@@ -55,39 +55,48 @@ export async function GET() {
       });
     });
 
-    // 4. OFENSIVAS
+// 4. CÁLCULO DE OFENSIVA (STREAK) AJUSTADO PARA O FUSO DO BRASIL (GMT-3)
     const allSessions = await StudySession.find({}, 'userId createdAt').lean();
     const userDates = new Map<string, Set<string>>();
     
     allSessions.forEach(session => {
       const uId = session.userId.toString();
-      const dateStr = new Date(session.createdAt).toLocaleDateString('en-CA'); 
+      // FORÇA A CONVERSÃO DA DATA DA SESSÃO PARA O FUSO DE SÃO PAULO
+      const dateStr = new Date(session.createdAt).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }); 
       if (!userDates.has(uId)) userDates.set(uId, new Set());
       userDates.get(uId)?.add(dateStr);
     });
 
-    const todayStr = now.toLocaleDateString('en-CA');
-    const yesterdayDate = new Date();
-    yesterdayDate.setDate(yesterdayDate.getDate() - 1);
-    const yesterdayStr = yesterdayDate.toLocaleDateString('en-CA');
     const userStreaks = new Map<string, number>();
 
     userDates.forEach((dates, uId) => {
       let streak = 0;
-      let checkDate = new Date();
+      
+      // Cria uma data base ancorada exatamente no fuso do Brasil
+      const checkDate = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }));
+      const todayStr = checkDate.toLocaleDateString('en-CA');
+      
+      // Descobre a string de ontem também no fuso correto
+      const yesterdayDate = new Date(checkDate.getTime());
+      yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+      const yesterdayStr = yesterdayDate.toLocaleDateString('en-CA');
+
       const hasToday = dates.has(todayStr);
       const hasYesterday = dates.has(yesterdayStr);
 
+      // Se tem registro hoje ou ontem, a ofensiva está ativa
       if (hasToday || hasYesterday) {
         while (true) {
           const dStr = checkDate.toLocaleDateString('en-CA');
+          
           if (dates.has(dStr)) {
             streak++;
             checkDate.setDate(checkDate.getDate() - 1);
           } else if (dStr === todayStr && !hasToday) {
+            // Se não estudou hoje ainda, pula hoje e começa a contar a partir de ontem
             checkDate.setDate(checkDate.getDate() - 1);
           } else {
-            break;
+            break; // Quebrou a sequência
           }
         }
       }
