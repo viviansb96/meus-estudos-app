@@ -20,8 +20,9 @@ import {
   CheckCircle2,
   AlertTriangle,
   Clock,
-  BookOpen,
   Loader2,
+  UserPlus,
+  UserMinus,
 } from 'lucide-react';
 
 interface RankUser {
@@ -41,7 +42,7 @@ interface PublicProfileData {
   name: string;
   imageUrl: string;
   isPublic: boolean;
-  activeCertifications: Array<{ name: string; categoryName: string }>;
+  completedCertifications: Array<{ name: string; categoryName: string }>;
   streak: number;
   daily: { hours: number; minutes: number };
   weekly: { hours: number; minutes: number };
@@ -88,6 +89,7 @@ const POKE_PRESETS: Array<{
 export default function RankingPage() {
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState<string>('');
   const [leaderboard, setLeaderboard] = useState<RankUser[]>([]);
   const [lastWeekReport, setLastWeekReport] = useState<{
     label: string;
@@ -96,9 +98,10 @@ export default function RankingPage() {
   } | null>(null);
   const [weekInfo, setWeekInfo] = useState({ label: 'Semana Atual', daysLeft: 0 });
 
-  // Visibilidade do próprio perfil
+  // Configurações do próprio usuário: Perfil Público + Participação Opcional no Ranking
   const [myIsPublic, setMyIsPublic] = useState(false);
-  const [isTogglingPublic, setIsTogglingPublic] = useState(false);
+  const [myParticipateInRanking, setMyParticipateInRanking] = useState(false);
+  const [isTogglingSettings, setIsTogglingSettings] = useState(false);
 
   // Modal de Cutucar Colega
   const [pokeTarget, setPokeTarget] = useState<RankUser | null>(null);
@@ -126,20 +129,17 @@ export default function RankingPage() {
     try {
       if (isManualRefresh) setIsRefreshing(true);
 
-      const [resRank, resProf] = await Promise.all([
-        fetch('/api/ranking'),
-        fetch('/api/public-profile'),
-      ]);
-
+      const resRank = await fetch('/api/ranking');
       if (resRank.ok) {
         const data = await resRank.json();
+        setCurrentUserId(data.currentUserId || '');
         setLeaderboard(data.leaderboard || []);
         setLastWeekReport(data.lastWeekReport || null);
         setWeekInfo(data.weekInfo || { label: 'Semana Atual', daysLeft: 0 });
-      }
-      if (resProf.ok) {
-        const prof = await resProf.json();
-        setMyIsPublic(Boolean(prof.isPublic));
+        if (data.mySettings) {
+          setMyIsPublic(Boolean(data.mySettings.isPublic));
+          setMyParticipateInRanking(Boolean(data.mySettings.participateInRanking));
+        }
       }
     } catch (err) {
       console.warn('Aviso ao buscar dados do ranking:', err);
@@ -154,8 +154,8 @@ export default function RankingPage() {
   }, [fetchRankingData]);
 
   const toggleMyPublicProfile = async () => {
-    if (isTogglingPublic) return;
-    setIsTogglingPublic(true);
+    if (isTogglingSettings) return;
+    setIsTogglingSettings(true);
     const nextVal = !myIsPublic;
     try {
       const res = await fetch('/api/public-profile', {
@@ -170,7 +170,7 @@ export default function RankingPage() {
         );
         showToast(
           nextVal
-            ? 'Seu Perfil Público foi ativado para os colegas da Liga!'
+            ? 'Seu Perfil Público foi ativado (exibindo apenas certificações concluídas não privadas e horas)!'
             : 'Seu perfil voltou para o modo Privado.',
           'success'
         );
@@ -178,7 +178,34 @@ export default function RankingPage() {
     } catch {
       showToast('Erro ao alterar visibilidade do perfil.', 'error');
     } finally {
-      setIsTogglingPublic(false);
+      setIsTogglingSettings(false);
+    }
+  };
+
+  const toggleMyRankingParticipation = async () => {
+    if (isTogglingSettings) return;
+    setIsTogglingSettings(true);
+    const nextVal = !myParticipateInRanking;
+    try {
+      const res = await fetch('/api/public-profile', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ participateInRanking: nextVal }),
+      });
+      if (res.ok) {
+        setMyParticipateInRanking(nextVal);
+        await fetchRankingData(true);
+        showToast(
+          nextVal
+            ? 'Você entrou na classificação da Liga Semanal!'
+            : 'Você saiu do Ranking. Seus estudos seguem salvos apenas no seu painel privado.',
+          'success'
+        );
+      }
+    } catch {
+      showToast('Erro ao atualizar sua participação no Ranking.', 'error');
+    } finally {
+      setIsTogglingSettings(false);
     }
   };
 
@@ -219,6 +246,7 @@ export default function RankingPage() {
   };
 
   const openPublicProfile = async (userId: string) => {
+    if (!userId) return;
     setProfileModalOpen(true);
     setProfileLoading(true);
     setSelectedProfile(null);
@@ -255,7 +283,7 @@ export default function RankingPage() {
   const topThree = leaderboard.slice(0, 3);
 
   return (
-    <div className="max-w-6xl mx-auto flex flex-col gap-8 animate-in fade-in duration-300">
+    <div className="max-w-6xl mx-auto flex flex-col gap-6 animate-in fade-in duration-300">
       {/* TOAST */}
       {toast && (
         <div
@@ -356,7 +384,7 @@ export default function RankingPage() {
         </div>
       )}
 
-      {/* MODAL DE PERFIL PÚBLICO DE CERTIFICAÇÕES (SOMENTE DADOS PERMITIDOS) */}
+      {/* MODAL DE PERFIL PÚBLICO DE CERTIFICAÇÕES (SOMENTE CONCLUÍDAS NÃO PRIVADAS) */}
       {profileModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-4 animate-in fade-in duration-200">
           <div className="bg-[#0d1d17] border border-emerald-500/25 rounded-3xl p-6 w-full max-w-lg shadow-2xl relative overflow-hidden">
@@ -365,7 +393,7 @@ export default function RankingPage() {
             {profileLoading || !selectedProfile ? (
               <div className="flex flex-col items-center justify-center py-12 gap-3">
                 <Loader2 className="animate-spin text-emerald-400" size={28} />
-                <p className="text-xs text-slate-400">Carregando perfil de estudos...</p>
+                <p className="text-xs text-slate-400">Carregando perfil de certificações...</p>
               </div>
             ) : (
               <div className="space-y-5">
@@ -383,14 +411,21 @@ export default function RankingPage() {
                       </div>
                     )}
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <h3 className="text-lg font-extrabold text-white">{selectedProfile.name}</h3>
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                          <Globe size={10} /> Perfil Público
+                        <span
+                          className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
+                            selectedProfile.isPublic
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                              : 'bg-slate-500/15 text-slate-300 border-slate-500/30'
+                          }`}
+                        >
+                          {selectedProfile.isPublic ? <Globe size={10} /> : <Lock size={10} />}
+                          {selectedProfile.isPublic ? 'Perfil Público' : 'Prévia (Atualmente Privado)'}
                         </span>
                       </div>
                       <p className="text-xs text-slate-400 mt-0.5">
-                        Resumo público de foco e trilhas em andamento
+                        Conquistas concluídas e ritmo de estudos
                       </p>
                     </div>
                   </div>
@@ -431,20 +466,20 @@ export default function RankingPage() {
                   </div>
                 </div>
 
-                {/* Somente Certificações / Trilhas Ativas (sem valores, sem prazos) */}
+                {/* SOMENTE Certificações Concluídas (não privadas) */}
                 <div className="space-y-2.5">
                   <p className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                    <BookOpen size={14} className="text-emerald-400" />
-                    Certificações & Trilhas Ativas ({selectedProfile.activeCertifications.length})
+                    <Award size={14} className="text-sky-400" />
+                    Certificações Concluídas ({selectedProfile.completedCertifications.length})
                   </p>
 
-                  {selectedProfile.activeCertifications.length === 0 ? (
+                  {selectedProfile.completedCertifications.length === 0 ? (
                     <div className="p-4 rounded-2xl bg-[#07110e] border border-[#193329] text-xs text-slate-400 text-center">
-                      Nenhuma certificação marcada como &quot;Em Andamento&quot; no momento.
+                      Nenhuma certificação concluída pública exibida neste perfil.
                     </div>
                   ) : (
-                    <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                      {selectedProfile.activeCertifications.map((cert, i) => (
+                    <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                      {selectedProfile.completedCertifications.map((cert, i) => (
                         <div
                           key={`${cert.name}-${i}`}
                           className="flex items-center justify-between bg-[#07110e] border border-[#193329] px-4 py-3 rounded-2xl"
@@ -453,8 +488,8 @@ export default function RankingPage() {
                             <p className="text-sm font-bold text-slate-100 truncate">{cert.name}</p>
                             <p className="text-[11px] text-emerald-400/80">{cert.categoryName}</p>
                           </div>
-                          <span className="text-[10px] font-bold uppercase px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-300 border border-emerald-500/25 shrink-0 ml-2">
-                            Ativa
+                          <span className="text-[10px] font-bold uppercase px-2.5 py-1 rounded-lg bg-sky-500/10 text-sky-300 border border-sky-500/25 shrink-0 ml-2">
+                            Concluída
                           </span>
                         </div>
                       ))}
@@ -462,15 +497,15 @@ export default function RankingPage() {
                   )}
                 </div>
 
-                <div className="pt-2 border-t border-[#162d24] flex items-center justify-between text-[11px] text-slate-500">
+                <div className="pt-2 border-t border-[#162d24] flex items-center justify-between text-[11px] text-slate-500 gap-2">
                   <span className="flex items-center gap-1.5">
-                    <Clock size={12} className="text-emerald-500" />
-                    Valores investidos e metas de datas são ocultados por privacidade.
+                    <Clock size={12} className="text-emerald-500 shrink-0" />
+                    Exibe apenas certificações concluídas não privadas. Valores e datas são ocultados.
                   </span>
                   <button
                     type="button"
                     onClick={() => setProfileModalOpen(false)}
-                    className="text-xs font-bold text-slate-300 hover:text-white cursor-pointer"
+                    className="text-xs font-bold text-slate-300 hover:text-white shrink-0 cursor-pointer"
                   >
                     Fechar
                   </button>
@@ -481,8 +516,8 @@ export default function RankingPage() {
         </div>
       )}
 
-      {/* HERO / TÍTULO, MEU PERFIL PÚBLICO E PLACAR SEMANAL */}
-      <div className="relative overflow-hidden flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 bg-gradient-to-r from-[#0e211a]/95 via-[#0d1c16]/95 to-[#091510]/95 border border-emerald-500/20 p-6 sm:p-7 rounded-3xl shadow-xl">
+      {/* HERO / TÍTULO, PARTICIPAÇÃO OPCIONAL, PERFIL PÚBLICO E PLACAR SEMANAL */}
+      <div className="relative overflow-hidden flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 bg-gradient-to-r from-[#0e211a]/95 via-[#0d1c16]/95 to-[#091510]/95 border border-emerald-500/20 p-6 sm:p-7 rounded-3xl shadow-xl">
         <div className="pointer-events-none absolute -right-12 -top-12 w-48 h-48 rounded-full bg-emerald-500/10 blur-3xl" />
 
         <div className="flex items-center gap-4">
@@ -494,18 +529,45 @@ export default function RankingPage() {
               Liga Semanal dos <span className="text-emerald-400">Especialistas</span>
             </h2>
             <p className="text-slate-400 text-xs sm:text-sm mt-0.5">
-              Disputa renovada toda semana (segunda a domingo) — veja perfis públicos e cutuque seus colegas!
+              Participação opcional • Disputa renovada toda semana (segunda a domingo)
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 self-stretch lg:self-auto">
+        <div className="flex flex-wrap items-center gap-2.5 self-stretch xl:self-auto">
+          {/* Botão de Participação Opcional no Ranking */}
+          <button
+            type="button"
+            onClick={toggleMyRankingParticipation}
+            disabled={isTogglingSettings}
+            title={
+              myParticipateInRanking
+                ? 'Clique caso queira sair da classificação do Ranking'
+                : 'Clique para entrar e aparecer na classificação do Ranking'
+            }
+            className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-2xl border text-xs font-bold transition-all cursor-pointer ${
+              myParticipateInRanking
+                ? 'bg-yellow-500/12 border-yellow-500/35 text-yellow-300 hover:bg-yellow-500/20'
+                : 'bg-[#07110e] border-[#193329] text-slate-300 hover:border-emerald-500/35'
+            }`}
+          >
+            {myParticipateInRanking ? (
+              <>
+                <UserMinus size={15} className="text-yellow-400" /> Participando (Sair)
+              </>
+            ) : (
+              <>
+                <UserPlus size={15} className="text-emerald-400" /> Participar do Ranking
+              </>
+            )}
+          </button>
+
           {/* Toggle rápido do próprio Perfil Público */}
           <button
             type="button"
             onClick={toggleMyPublicProfile}
-            disabled={isTogglingPublic}
-            title="Controla se outros membros podem ver suas trilhas ativas e horas"
+            disabled={isTogglingSettings}
+            title="Controla se outros membros podem ver suas certificações concluídas não privadas e horas"
             className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-2xl border text-xs font-bold transition-all cursor-pointer ${
               myIsPublic
                 ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
@@ -513,8 +575,19 @@ export default function RankingPage() {
             }`}
           >
             {myIsPublic ? <Globe size={15} className="text-emerald-400" /> : <Lock size={15} className="text-slate-400" />}
-            Meu Perfil: {myIsPublic ? 'Público' : 'Privado'}
+            Perfil: {myIsPublic ? 'Público' : 'Privado'}
           </button>
+
+          {currentUserId && (
+            <button
+              type="button"
+              onClick={() => openPublicProfile(currentUserId)}
+              title="Pré-visualizar como seu cartão de certificações concluídas aparece para os colegas"
+              className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-2xl bg-[#07110e] border border-[#193329] hover:border-emerald-500/40 text-xs font-semibold text-slate-300 hover:text-emerald-300 transition-all cursor-pointer"
+            >
+              <Eye size={15} /> Meu Cartão
+            </button>
+          )}
 
           <div className="flex items-center gap-3 bg-[#07110e] border border-[#193329] px-4 py-2 rounded-2xl">
             <Calendar className="text-emerald-400 shrink-0" size={18} />
@@ -539,6 +612,32 @@ export default function RankingPage() {
           </button>
         </div>
       </div>
+
+      {/* AVISO QUANDO O USUÁRIO ESCOLHEU NÃO PARTICIPAR DO RANKING */}
+      {!myParticipateInRanking && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[#0a1813]/90 border border-emerald-500/25 rounded-3xl px-6 py-4">
+          <div className="flex items-center gap-3.5">
+            <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-300 shrink-0">
+              <Trophy size={19} />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-white">Você está fora da classificação do Ranking (modo opcional)</p>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Seus estudos e cronômetro continuam funcionando normalmente de forma privada. Entre quando quiser competir!
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={toggleMyRankingParticipation}
+            disabled={isTogglingSettings}
+            className="inline-flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-[#05110d] font-bold text-xs sm:text-sm px-5 py-2.5 rounded-2xl shadow-lg shadow-emerald-500/20 shrink-0 transition-all cursor-pointer"
+          >
+            <UserPlus size={16} /> Quero Participar do Ranking
+          </button>
+        </div>
+      )}
 
       {/* DESTAQUE PÓDIO TOP 3 */}
       {topThree.length > 0 && (
@@ -614,7 +713,6 @@ export default function RankingPage() {
                   </div>
                 </div>
 
-                {/* Ações rápidas no Pódio: Ver Perfil Público e Cutucar */}
                 <div className="flex items-center gap-2 pt-2 border-t border-white/5">
                   {user.isPublic || user.isCurrentUser ? (
                     <button
@@ -659,14 +757,16 @@ export default function RankingPage() {
                 Classificação em Tempo Real
               </h3>
               <span className="text-xs font-semibold text-slate-400 bg-[#07110e] border border-[#193329] px-3 py-1 rounded-full">
-                {leaderboard.length} {leaderboard.length === 1 ? 'membro' : 'membros'}
+                {leaderboard.length} {leaderboard.length === 1 ? 'participante' : 'participantes'}
               </span>
             </div>
 
             <div className="space-y-3">
               {leaderboard.length === 0 ? (
-                <div className="text-center py-12 bg-[#07110e]/60 rounded-2xl border border-dashed border-[#1b362c]">
-                  <p className="text-slate-400 text-sm">Ainda sem dados registrados nesta semana.</p>
+                <div className="text-center py-12 bg-[#07110e]/60 rounded-2xl border border-dashed border-[#1b362c] px-4">
+                  <p className="text-slate-400 text-sm">
+                    Nenhum membro inscrito na Liga nesta semana ainda. Clique em &quot;Participar do Ranking&quot; acima para estrear!
+                  </p>
                 </div>
               ) : (
                 leaderboard.map((user, idx) => {
@@ -687,7 +787,6 @@ export default function RankingPage() {
                           : 'bg-[#07110e] border-[#162d24] hover:border-emerald-500/30'
                       }`}
                     >
-                      {/* Posição, Avatar e Nome */}
                       <div className="flex items-center gap-3.5 flex-1 min-w-0">
                         <span
                           className={`w-6 text-center font-mono text-base sm:text-lg font-black shrink-0 ${
@@ -728,7 +827,6 @@ export default function RankingPage() {
                             {idx === 2 && <Medal size={14} className="text-amber-500 shrink-0" />}
                           </span>
 
-                          {/* Botões sutis de Perfil & Cutucar */}
                           <div className="flex items-center gap-2 mt-1">
                             {user.isPublic || user.isCurrentUser ? (
                               <button
@@ -737,7 +835,7 @@ export default function RankingPage() {
                                 className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer"
                               >
                                 <Eye size={12} />
-                                {user.isCurrentUser ? 'Ver meu cartão público' : 'Ver perfil público'}
+                                {user.isCurrentUser ? 'Ver meu cartão público' : 'Ver certificações'}
                               </button>
                             ) : (
                               <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
@@ -761,7 +859,6 @@ export default function RankingPage() {
                         </div>
                       </div>
 
-                      {/* Métricas: Ofensiva, Hoje e Total */}
                       <div className="flex items-center justify-end gap-5 sm:gap-6 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-white/5">
                         <div className="flex items-center gap-1.5 w-12 justify-end" title="Dias seguidos de estudo">
                           <Flame size={16} className={userStreak > 0 ? 'text-orange-500' : 'text-slate-600'} />

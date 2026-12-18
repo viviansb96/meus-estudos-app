@@ -6,8 +6,8 @@ import Content from '@/models/Content';
 import StudySession from '@/models/StudySession';
 import {
   isLocalMockEnabled,
-  getMockProfileVisibility,
-  setMockProfileVisibility,
+  getMockUserSettings,
+  updateMockUserSettings,
   getMockUserContentsAndSessions,
   getAllMockSessionsAndPeers,
 } from '@/lib/localMockStore';
@@ -19,7 +19,6 @@ function computePublicMetrics(sessions: Array<{ durationInSeconds: number; creat
   const currentYear = Number(yearStr);
   const currentMonth = Number(monthStr) - 1;
 
-  // Dias da semana atual (Seg a Dom) ancorados no Brasil
   const anchorToday = new Date(`${todayBrazilStr}T12:00:00-03:00`);
   const dayOfWeek = anchorToday.getDay();
   const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
@@ -53,7 +52,6 @@ function computePublicMetrics(sessions: Array<{ durationInSeconds: number; creat
     }
   });
 
-  // Ofensiva atual
   let streak = 0;
   const checkDate = new Date(`${todayBrazilStr}T12:00:00-03:00`);
   const yesterdayDate = new Date(checkDate.getTime());
@@ -90,7 +88,7 @@ function computePublicMetrics(sessions: Array<{ durationInSeconds: number; creat
   };
 }
 
-// GET: consulta a própria configuração de visibilidade OU os dados estritamente públicos de um usuário
+// GET: consulta as próprias configurações (isPublic, participateInRanking) OU os dados públicos de um usuário
 export async function GET(request: Request) {
   try {
     const { userId } = await auth();
@@ -99,17 +97,24 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const targetUserId = url.searchParams.get('userId');
 
-    // Sem ?userId => retorna apenas a flag isPublic do próprio usuário logado
+    // Sem ?userId => retorna configurações de privacidade e participação no ranking do usuário logado
     if (!targetUserId) {
       if (isLocalMockEnabled()) {
-        return NextResponse.json({ isPublic: getMockProfileVisibility(userId) }, { status: 200 });
+        const settings = getMockUserSettings(userId);
+        return NextResponse.json(settings, { status: 200 });
       }
       await connectDB();
       const setting = await UserProfile.findOne({ userId }).lean();
-      return NextResponse.json({ isPublic: Boolean(setting?.isPublic) }, { status: 200 });
+      return NextResponse.json(
+        {
+          isPublic: Boolean(setting?.isPublic),
+          participateInRanking: Boolean(setting?.participateInRanking),
+        },
+        { status: 200 }
+      );
     }
 
-    // Com ?userId => retorna SOMENTE dados públicos autorizados (sem valores, sem prazos, sem datas)
+    // Com ?userId => retorna SOMENTE certificações CONCLUÍDAS não privadas + ofensiva + horas (diária/semanal/mensal)
     let displayName = 'Especialista da Liga';
     let imageUrl = '';
 
@@ -146,7 +151,7 @@ export async function GET(request: Request) {
             name: displayName,
             imageUrl,
             isPublic: data.isPublic,
-            activeCertifications: data.activeCertifications,
+            completedCertifications: data.completedCertifications,
             streak: metrics.streak,
             daily: metrics.daily,
             weekly: metrics.weekly,
@@ -178,19 +183,23 @@ export async function GET(request: Request) {
       // fallback seguro
     }
 
-    // WHITELIST ESTRITA NO BANCO: seleciona apenas 'name' e 'categoryId' dos estudos 'Em Andamento'
+    // WHITELIST ESTRITA NO BANCO: SOMENTE status 'Concluída' e isPrivateOnProfile !== true (apenas 'name' e 'categoryId')
     const rawContents = await Content.find(
-      { userId: targetUserId, status: 'Em Andamento' },
+      {
+        userId: targetUserId,
+        status: 'Concluída',
+        isPrivateOnProfile: { $ne: true },
+      },
       'name categoryId'
     )
       .populate('categoryId', 'name')
       .lean();
 
-    const activeCertifications = rawContents.map((c) => {
+    const completedCertifications = rawContents.map((c) => {
       const catObj = c.categoryId as { name?: string } | undefined;
       return {
         name: String(c.name),
-        categoryName: catObj?.name || 'Trilha Técnica',
+        categoryName: catObj?.name || 'Certificação',
       };
     });
 
@@ -213,7 +222,7 @@ export async function GET(request: Request) {
           name: displayName,
           imageUrl,
           isPublic,
-          activeCertifications,
+          completedCertifications,
           streak: metrics.streak,
           daily: metrics.daily,
           weekly: metrics.weekly,
@@ -228,30 +237,44 @@ export async function GET(request: Request) {
   }
 }
 
-// PUT: ativa ou desativa a visibilidade pública do próprio perfil
+// PUT: atualiza isPublic e/ou participateInRanking do próprio usuário
 export async function PUT(request: Request) {
   try {
     const { userId } = await auth();
     if (!userId) return NextResponse.json({ error: 'Não autorizado' }, { status: 401 });
 
     const body = await request.json();
-    const nextIsPublic = Boolean(body.isPublic);
+    const patch: { isPublic?: boolean; participateInRanking?: boolean } = {};
+
+    if (body.isPublic !== undefined) {
+      patch.isPublic = Boolean(body.isPublic);
+    }
+    if (body.participateInRanking !== undefined) {
+      patch.participateInRanking = Boolean(body.participateInRanking);
+    }
 
     if (isLocalMockEnabled()) {
-      const saved = setMockProfileVisibility(userId, nextIsPublic);
-      return NextResponse.json({ success: true, isPublic: saved }, { status: 200 });
+      const saved = updateMockUserSettings(userId, patch);
+      return NextResponse.json({ success: true, ...saved }, { status: 200 });
     }
 
     await connectDB();
     const updated = await UserProfile.findOneAndUpdate(
       { userId },
-      { $set: { isPublic: nextIsPublic } },
+      { $set: patch },
       { upsert: true, new: true }
     ).lean();
 
-    return NextResponse.json({ success: true, isPublic: Boolean(updated?.isPublic) }, { status: 200 });
+    return NextResponse.json(
+      {
+        success: true,
+        isPublic: Boolean(updated?.isPublic),
+        participateInRanking: Boolean(updated?.participateInRanking),
+      },
+      { status: 200 }
+    );
   } catch (error) {
-    console.error('Erro ao salvar visibilidade do perfil:', error);
-    return NextResponse.json({ error: 'Erro interno ao atualizar visibilidade' }, { status: 500 });
+    console.error('Erro ao salvar configurações do perfil:', error);
+    return NextResponse.json({ error: 'Erro interno ao atualizar configurações' }, { status: 500 });
   }
 }

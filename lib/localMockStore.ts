@@ -27,6 +27,7 @@ export interface MockContent {
   endDate?: string | null;
   certificationDate?: string | null;
   expirationDate?: string | null;
+  isPrivateOnProfile?: boolean;
   createdAt: string;
 }
 
@@ -60,16 +61,21 @@ export interface MockNotification {
   createdAt: string;
 }
 
+export interface MockUserSettings {
+  isPublic: boolean;
+  participateInRanking: boolean;
+}
+
 interface MockDatabaseSchema {
   seededUsers: string[];
   contents: MockContent[];
   sessions: MockSession[];
   peers: MockPeerUser[];
   notifications: MockNotification[];
-  profileSettings: Record<string, boolean>; // userId -> isPublic
+  userSettings: Record<string, MockUserSettings>;
 }
 
-const MOCK_FILE_PATH = path.join(process.cwd(), '.next', 'local-mock-db-v2.json');
+const MOCK_FILE_PATH = path.join(process.cwd(), '.next', 'local-mock-db-v3.json');
 
 function makeId(prefix: string) {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
@@ -107,7 +113,7 @@ function loadStore(): MockDatabaseSchema {
       const parsed = JSON.parse(raw) as MockDatabaseSchema;
       if (parsed && Array.isArray(parsed.contents) && Array.isArray(parsed.sessions)) {
         parsed.notifications = Array.isArray(parsed.notifications) ? parsed.notifications : [];
-        parsed.profileSettings = parsed.profileSettings || {};
+        parsed.userSettings = parsed.userSettings || {};
         return parsed;
       }
     }
@@ -120,11 +126,11 @@ function loadStore(): MockDatabaseSchema {
     sessions: [],
     peers: DEFAULT_PEERS,
     notifications: [],
-    profileSettings: {
-      mock_peer_1: true,
-      mock_peer_2: true,
-      mock_peer_3: true,
-      mock_peer_4: false,
+    userSettings: {
+      mock_peer_1: { isPublic: true, participateInRanking: true },
+      mock_peer_2: { isPublic: true, participateInRanking: true },
+      mock_peer_3: { isPublic: true, participateInRanking: true },
+      mock_peer_4: { isPublic: false, participateInRanking: true },
     },
   };
 }
@@ -147,18 +153,18 @@ export function ensureUserSeeded(userId: string): MockDatabaseSchema {
     store.peers = DEFAULT_PEERS;
   }
 
-  // Garante configurações públicas dos colegas fictícios
-  if (store.profileSettings.mock_peer_1 === undefined) store.profileSettings.mock_peer_1 = true;
-  if (store.profileSettings.mock_peer_2 === undefined) store.profileSettings.mock_peer_2 = true;
-  if (store.profileSettings.mock_peer_3 === undefined) store.profileSettings.mock_peer_3 = true;
-  if (store.profileSettings.mock_peer_4 === undefined) store.profileSettings.mock_peer_4 = false;
+  // Garante configurações dos colegas fictícios
+  if (!store.userSettings.mock_peer_1) store.userSettings.mock_peer_1 = { isPublic: true, participateInRanking: true };
+  if (!store.userSettings.mock_peer_2) store.userSettings.mock_peer_2 = { isPublic: true, participateInRanking: true };
+  if (!store.userSettings.mock_peer_3) store.userSettings.mock_peer_3 = { isPublic: true, participateInRanking: true };
+  if (!store.userSettings.mock_peer_4) store.userSettings.mock_peer_4 = { isPublic: false, participateInRanking: true };
 
   const catVendor = { _id: 'cat_fabricante', name: 'Certificação de Fabricante & Plataforma' };
   const catMarket = { _id: 'cat_mercado', name: 'Certificação de Mercado (Vendor-Neutral)' };
   const catLabs = { _id: 'cat_labs', name: 'Cursos Técnicos & Laboratórios' };
   const catLang = { _id: 'cat_idiomas', name: 'Idiomas & Comunicação' };
 
-  // Popula estudos ativos dos colegas fictícios (para visualização de Perfil Público no Ranking)
+  // Popula certificações CONCLUÍDAS dos colegas fictícios (para visualização de Perfil Público no Ranking)
   const hasPeerContents = store.contents.some((c) => c.userId.startsWith('mock_peer_'));
   if (!hasPeerContents) {
     store.contents.push(
@@ -167,81 +173,83 @@ export function ensureUserSeeded(userId: string): MockDatabaseSchema {
         name: 'Palo Alto Networks PCNSE',
         categoryId: catVendor,
         userId: 'mock_peer_1',
-        status: 'Em Andamento',
-        investment: 2400, // Jamais exposto na API de perfil público!
-        manualHours: 64,
-        startDate: daysOffsetISO(40),
-        endDate: futureDaysISO(25),
-        createdAt: daysOffsetISO(40),
+        status: 'Concluída',
+        isPrivateOnProfile: false,
+        investment: 2400,
+        manualHours: 84,
+        startDate: daysOffsetISO(120),
+        endDate: daysOffsetISO(30),
+        certificationDate: daysOffsetISO(28),
+        createdAt: daysOffsetISO(120),
       },
       {
         _id: makeId('cnt_p'),
-        name: 'ISC2 CISSP — Security Engineering',
+        name: 'CompTIA CySA+ (CS0-003)',
         categoryId: catMarket,
         userId: 'mock_peer_1',
-        status: 'Em Andamento',
-        investment: 3900,
-        manualHours: 82,
-        startDate: daysOffsetISO(60),
-        endDate: futureDaysISO(45),
-        createdAt: daysOffsetISO(60),
+        status: 'Concluída',
+        isPrivateOnProfile: false,
+        investment: 2100,
+        manualHours: 72,
+        startDate: daysOffsetISO(210),
+        endDate: daysOffsetISO(130),
+        certificationDate: daysOffsetISO(128),
+        createdAt: daysOffsetISO(210),
       },
       {
         _id: makeId('cnt_p'),
-        name: 'AWS Solutions Architect Associate',
+        name: 'ISC2 CISSP (Em preparação)',
+        categoryId: catMarket,
+        userId: 'mock_peer_1',
+        status: 'Em Andamento', // NÃO deve aparecer no Perfil Público (apenas concluídas aparecem!)
+        isPrivateOnProfile: false,
+        investment: 3900,
+        manualHours: 45,
+        startDate: daysOffsetISO(20),
+        createdAt: daysOffsetISO(20),
+      },
+      {
+        _id: makeId('cnt_p'),
+        name: 'AWS Certified Solutions Architect – Associate',
         categoryId: catVendor,
         userId: 'mock_peer_2',
-        status: 'Em Andamento',
+        status: 'Concluída',
+        isPrivateOnProfile: false,
         investment: 1200,
-        manualHours: 41,
-        startDate: daysOffsetISO(30),
-        endDate: futureDaysISO(30),
-        createdAt: daysOffsetISO(30),
+        manualHours: 61,
+        startDate: daysOffsetISO(90),
+        certificationDate: daysOffsetISO(15),
+        createdAt: daysOffsetISO(90),
       },
       {
         _id: makeId('cnt_p'),
-        name: 'Hack The Box — SOC Analyst Path',
-        categoryId: catLabs,
+        name: 'CompTIA Network+ (N10-009)',
+        categoryId: catMarket,
         userId: 'mock_peer_3',
-        status: 'Em Andamento',
-        investment: 600,
-        manualHours: 29,
-        startDate: daysOffsetISO(20),
-        endDate: futureDaysISO(40),
-        createdAt: daysOffsetISO(20),
+        status: 'Concluída',
+        isPrivateOnProfile: false,
+        investment: 1500,
+        manualHours: 52,
+        startDate: daysOffsetISO(110),
+        certificationDate: daysOffsetISO(40),
+        createdAt: daysOffsetISO(110),
       }
     );
   }
 
   if (store.seededUsers.includes(userId)) {
-    // Garante que a versão atualizada das novidades (com Liga Semanal + ícones) apareça no ambiente de testes
-    const hasWeeklyFeatureNotif = store.notifications.some(
-      (n) => n.recipientId === userId && n._id === `ntf_weekly_features_${userId}`
-    );
-    if (!hasWeeklyFeatureNotif) {
-      // Remove versão anterior de feature caso exista para não duplicar
-      store.notifications = store.notifications.filter(
-        (n) => !(n.recipientId === userId && n.type === 'feature')
-      );
-      store.notifications.unshift({
-        _id: `ntf_weekly_features_${userId}`,
-        recipientId: userId,
-        type: 'feature',
-        title: 'Novidades disponíveis no StudyTracker!',
-        message:
-          'Confira os novos recursos adicionados ao seu ambiente de estudos e à Liga Semanal.',
-        read: false,
-        createdAt: minutesAgoISO(2),
-      });
+    if (!store.userSettings[userId]) {
+      store.userSettings[userId] = { isPublic: true, participateInRanking: true };
       saveStore(store);
     }
     return store;
   }
 
-  // Perfil do usuário começa privado por padrão (pode ativar com 1 clique)
-  if (store.profileSettings[userId] === undefined) {
-    store.profileSettings[userId] = false;
-  }
+  // No ambiente de testes local, inicia participando para visualizar o ranking, podendo sair/entrar com 1 clique
+  store.userSettings[userId] = {
+    isPublic: true,
+    participateInRanking: true,
+  };
 
   const c1: MockContent = {
     _id: makeId('cnt'),
@@ -249,6 +257,7 @@ export function ensureUserSeeded(userId: string): MockDatabaseSchema {
     categoryId: catVendor,
     userId,
     status: 'Em Andamento',
+    isPrivateOnProfile: false,
     investment: 1650,
     manualHours: 36.5,
     startDate: daysOffsetISO(28),
@@ -264,6 +273,7 @@ export function ensureUserSeeded(userId: string): MockDatabaseSchema {
     categoryId: catMarket,
     userId,
     status: 'Em Andamento',
+    isPrivateOnProfile: false,
     investment: 2150,
     manualHours: 48.25,
     startDate: daysOffsetISO(45),
@@ -279,6 +289,7 @@ export function ensureUserSeeded(userId: string): MockDatabaseSchema {
     categoryId: catLabs,
     userId,
     status: 'Em Andamento',
+    isPrivateOnProfile: false,
     investment: 1580,
     manualHours: 19.0,
     startDate: daysOffsetISO(15),
@@ -294,6 +305,7 @@ export function ensureUserSeeded(userId: string): MockDatabaseSchema {
     categoryId: catLang,
     userId,
     status: 'Pausada',
+    isPrivateOnProfile: false,
     investment: 450,
     manualHours: 24.0,
     startDate: daysOffsetISO(70),
@@ -309,12 +321,13 @@ export function ensureUserSeeded(userId: string): MockDatabaseSchema {
     categoryId: catVendor,
     userId,
     status: 'Concluída',
+    isPrivateOnProfile: false, // Visível no Perfil Público
     investment: 1890,
     manualHours: 92.0,
     startDate: daysOffsetISO(240),
     endDate: daysOffsetISO(160),
     certificationDate: daysOffsetISO(158),
-    expirationDate: futureDaysISO(55), // Mostra o alerta visual "EXPIRA EM BREVE"
+    expirationDate: futureDaysISO(55),
     createdAt: daysOffsetISO(240),
   };
 
@@ -324,6 +337,7 @@ export function ensureUserSeeded(userId: string): MockDatabaseSchema {
     categoryId: catVendor,
     userId,
     status: 'Concluída',
+    isPrivateOnProfile: true, // Exemplo de certificação concluída marcada como PRIVADA no perfil!
     investment: 2100,
     manualHours: 54.0,
     startDate: daysOffsetISO(140),
@@ -335,10 +349,10 @@ export function ensureUserSeeded(userId: string): MockDatabaseSchema {
 
   store.contents.push(c1, c2, c3, c4, c5, c6);
 
-  // Sessões do usuário logado (incluindo uma sessão genérica de Estudo Livre)
+  // Sessões do usuário logado
   const userSessionPlan: Array<{ daysAgo: number; seconds: number; content: MockContent | null }> = [
-    { daysAgo: 0, seconds: 5400, content: c1 }, // Hoje: 1h 30m
-    { daysAgo: 0, seconds: 2700, content: null }, // Hoje: +45m em Estudo Livre (sem certificação)
+    { daysAgo: 0, seconds: 5400, content: c1 },
+    { daysAgo: 0, seconds: 2700, content: null },
     { daysAgo: 1, seconds: 7200, content: c1 },
     { daysAgo: 2, seconds: 6300, content: c2 },
     { daysAgo: 3, seconds: 5400, content: c3 },
@@ -378,23 +392,20 @@ export function ensureUserSeeded(userId: string): MockDatabaseSchema {
       { peerId: 'mock_peer_1', daysAgo: 5, seconds: 7200 },
       { peerId: 'mock_peer_1', daysAgo: 6, seconds: 5400 },
       { peerId: 'mock_peer_1', daysAgo: 8, seconds: 14400 },
-      { peerId: 'mock_peer_1', daysAgo: 11, seconds: 18000 },
-      { peerId: 'mock_peer_1', daysAgo: 14, seconds: 14400 },
 
       { peerId: 'mock_peer_2', daysAgo: 0, seconds: 5400 },
       { peerId: 'mock_peer_2', daysAgo: 1, seconds: 7200 },
       { peerId: 'mock_peer_2', daysAgo: 2, seconds: 5400 },
       { peerId: 'mock_peer_2', daysAgo: 3, seconds: 3600 },
-      { peerId: 'mock_peer_2', daysAgo: 9, seconds: 14400 },
-      { peerId: 'mock_peer_2', daysAgo: 12, seconds: 12600 },
+      { peerId: 'mock_peer_2', daysAgo: 6, seconds: 14400 },
+      { peerId: 'mock_peer_2', daysAgo: 9, seconds: 12600 },
 
       { peerId: 'mock_peer_3', daysAgo: 0, seconds: 3600 },
       { peerId: 'mock_peer_3', daysAgo: 1, seconds: 4500 },
-      { peerId: 'mock_peer_3', daysAgo: 10, seconds: 10800 },
-      { peerId: 'mock_peer_3', daysAgo: 13, seconds: 9000 },
+      { peerId: 'mock_peer_3', daysAgo: 7, seconds: 10800 },
 
       { peerId: 'mock_peer_4', daysAgo: 2, seconds: 5400 },
-      { peerId: 'mock_peer_4', daysAgo: 12, seconds: 7200 },
+      { peerId: 'mock_peer_4', daysAgo: 6, seconds: 7200 },
     ];
 
     for (const p of peerPlans) {
@@ -408,17 +419,17 @@ export function ensureUserSeeded(userId: string): MockDatabaseSchema {
     }
   }
 
-  // Notificações iniciais (Novidades da Plataforma + 2 Cutucadas de colegas do Ranking!)
+  // Notificações iniciais
   store.notifications.push(
     {
-      _id: `ntf_weekly_features_${userId}`,
+      _id: `ntf_v3_features_${userId}`,
       recipientId: userId,
       type: 'feature',
       title: 'Novidades disponíveis no StudyTracker!',
       message:
         'Confira os novos recursos adicionados ao seu ambiente de estudos e à Liga Semanal.',
       read: false,
-      createdAt: minutesAgoISO(5),
+      createdAt: minutesAgoISO(3),
     },
     {
       _id: makeId('ntf'),
@@ -470,6 +481,7 @@ export function createMockContent(
     endDate?: string;
     certificationDate?: string;
     expirationDate?: string;
+    isPrivateOnProfile?: boolean;
   }
 ): MockContent {
   const store = ensureUserSeeded(userId);
@@ -485,6 +497,7 @@ export function createMockContent(
     endDate: data.endDate ? new Date(data.endDate).toISOString() : null,
     certificationDate: data.certificationDate ? new Date(data.certificationDate).toISOString() : null,
     expirationDate: data.expirationDate ? new Date(data.expirationDate).toISOString() : null,
+    isPrivateOnProfile: Boolean(data.isPrivateOnProfile),
     createdAt: new Date().toISOString(),
   };
   store.contents.unshift(newItem);
@@ -514,6 +527,7 @@ export function updateMockContent(
   if (fields.status !== undefined) updated.status = String(fields.status);
   if (fields.investment !== undefined) updated.investment = Number(fields.investment) || 0;
   if (fields.manualHours !== undefined) updated.manualHours = Number(fields.manualHours) || 0;
+  if (fields.isPrivateOnProfile !== undefined) updated.isPrivateOnProfile = Boolean(fields.isPrivateOnProfile);
   if (fields.startDate !== undefined) {
     updated.startDate = fields.startDate ? new Date(String(fields.startDate)).toISOString() : existing.startDate;
   }
@@ -556,7 +570,6 @@ export function createMockSession(
 ): MockSession {
   const store = ensureUserSeeded(userId);
 
-  // Se for entrada genérica (Estudo Livre), NÃO cria nem vincula a uma certificação
   if (isGeneric || taskName === GENERIC_STUDY_TASK_NAME) {
     const genericSession: MockSession = {
       _id: makeId('ses'),
@@ -581,6 +594,7 @@ export function createMockSession(
       categoryId: { _id: 'cat_livre', name: 'Estudo Livre & Geral' },
       userId,
       status: 'Em Andamento',
+      isPrivateOnProfile: false,
       investment: 0,
       manualHours: 0,
       startDate: new Date().toISOString(),
@@ -612,13 +626,13 @@ export function createMockSession(
 export function getAllMockSessionsAndPeers(userId: string): {
   sessions: MockSession[];
   peers: MockPeerUser[];
-  profileSettings: Record<string, boolean>;
+  userSettings: Record<string, MockUserSettings>;
 } {
   const store = ensureUserSeeded(userId);
   return {
     sessions: store.sessions,
     peers: store.peers,
-    profileSettings: store.profileSettings,
+    userSettings: store.userSettings,
   };
 }
 
@@ -672,17 +686,26 @@ export function createMockPoke(params: {
   return notif;
 }
 
-// === PERFIL PÚBLICO (ESTRITAMENTE FILTRADO SEM VALORES E SEM PRAZOS) ===
-export function getMockProfileVisibility(userId: string): boolean {
+// === CONFIGURAÇÕES DE PERFIL (PÚBLICO + PARTICIPAÇÃO NO RANKING) ===
+export function getMockUserSettings(userId: string): MockUserSettings {
   const store = ensureUserSeeded(userId);
-  return Boolean(store.profileSettings[userId]);
+  return store.userSettings[userId] || { isPublic: false, participateInRanking: false };
 }
 
-export function setMockProfileVisibility(userId: string, isPublic: boolean): boolean {
+export function updateMockUserSettings(
+  userId: string,
+  patch: Partial<MockUserSettings>
+): MockUserSettings {
   const store = ensureUserSeeded(userId);
-  store.profileSettings[userId] = Boolean(isPublic);
+  const current = store.userSettings[userId] || { isPublic: false, participateInRanking: false };
+  const next: MockUserSettings = {
+    isPublic: patch.isPublic !== undefined ? Boolean(patch.isPublic) : current.isPublic,
+    participateInRanking:
+      patch.participateInRanking !== undefined ? Boolean(patch.participateInRanking) : current.participateInRanking,
+  };
+  store.userSettings[userId] = next;
   saveStore(store);
-  return store.profileSettings[userId];
+  return next;
 }
 
 export function getMockUserContentsAndSessions(
@@ -690,22 +713,27 @@ export function getMockUserContentsAndSessions(
   targetUserId: string
 ): {
   isPublic: boolean;
-  activeCertifications: Array<{ name: string; categoryName: string }>;
+  completedCertifications: Array<{ name: string; categoryName: string }>;
   sessions: Array<{ durationInSeconds: number; createdAt: string }>;
 } {
   const store = ensureUserSeeded(requesterId);
-  const isPublic = Boolean(store.profileSettings[targetUserId]);
+  const isPublic = Boolean(store.userSettings[targetUserId]?.isPublic);
 
   if (!isPublic && requesterId !== targetUserId) {
-    return { isPublic: false, activeCertifications: [], sessions: [] };
+    return { isPublic: false, completedCertifications: [], sessions: [] };
   }
 
-  // WHITELIST ESTRITA: apenas nome e categoria das certificações "Em Andamento" (sem valores, sem prazos, sem datas)
-  const activeCertifications = store.contents
-    .filter((c) => c.userId === targetUserId && c.status === 'Em Andamento')
+  // WHITELIST ESTRITA: SOMENTE certificações CONCLUÍDAS que NÃO estejam marcadas como privadas (isPrivateOnProfile !== true)
+  const completedCertifications = store.contents
+    .filter(
+      (c) =>
+        c.userId === targetUserId &&
+        c.status === 'Concluída' &&
+        !c.isPrivateOnProfile
+    )
     .map((c) => ({
       name: c.name,
-      categoryName: c.categoryId?.name || 'Trilha Técnica',
+      categoryName: c.categoryId?.name || 'Certificação',
     }));
 
   const sessions = store.sessions
@@ -715,5 +743,5 @@ export function getMockUserContentsAndSessions(
       createdAt: s.createdAt,
     }));
 
-  return { isPublic, activeCertifications, sessions };
+  return { isPublic, completedCertifications, sessions };
 }

@@ -26,7 +26,7 @@ export async function GET() {
 
     // 1. LIMITES DA SEMANA ATUAL (SEGUNDA 00:00:00 ATÉ DOMINGO 23:59:59 NO FUSO DO BRASIL GMT-3)
     const todayAnchor = new Date(`${dateInBrazil}T12:00:00-03:00`);
-    const dayOfWeek = todayAnchor.getDay(); // 0 = Dom, 1 = Seg, ..., 6 = Sáb
+    const dayOfWeek = todayAnchor.getDay();
     const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
 
     const mondayAnchor = new Date(todayAnchor.getTime());
@@ -44,7 +44,7 @@ export async function GET() {
     const diffTime = endDate.getTime() - now.getTime();
     const daysLeft = Math.max(0, Math.ceil(diffTime / (1000 * 60 * 60 * 24)));
 
-    // 2. LIMITES DA SEMANA ANTERIOR (SEGUNDA A DOMINGO PASSADOS)
+    // 2. LIMITES DA SEMANA ANTERIOR
     const prevMondayAnchor = new Date(mondayAnchor.getTime());
     prevMondayAnchor.setDate(mondayAnchor.getDate() - 7);
     const prevMondayStr = prevMondayAnchor.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
@@ -75,10 +75,19 @@ export async function GET() {
 
     // === MODO FICTÍCIO LOCAL ===
     if (useMock) {
-      const { sessions: mockSessions, peers, profileSettings } = getAllMockSessionsAndPeers(userId);
+      const { sessions: mockSessions, peers, userSettings } = getAllMockSessionsAndPeers(userId);
       peers.forEach((p) => {
         userMap.set(p.id, { name: p.name, image: p.imageUrl });
       });
+
+      const mySettings = userSettings[userId] || { isPublic: false, participateInRanking: false };
+
+      // Filtra ESTRITAMENTE quem aceitou participar do Ranking
+      const participatingIds = new Set<string>(
+        Object.entries(userSettings)
+          .filter(([, s]) => Boolean(s?.participateInRanking))
+          .map(([id]) => id)
+      );
 
       const userDates = new Map<string, Set<string>>();
       const todaySecondsMap = new Map<string, number>();
@@ -87,6 +96,8 @@ export async function GET() {
 
       mockSessions.forEach((s) => {
         const uId = s.userId;
+        if (!participatingIds.has(uId)) return;
+
         const created = new Date(s.createdAt);
         const dateStr = created.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
         if (!userDates.has(uId)) userDates.set(uId, new Set());
@@ -131,13 +142,7 @@ export async function GET() {
         return streak;
       };
 
-      const participantIds = new Set<string>([
-        userId,
-        ...clerkUsersResponse.data.map((u) => u.id),
-        ...peers.map((p) => p.id),
-      ]);
-
-      const leaderboard = Array.from(participantIds).map((id) => {
+      const leaderboard = Array.from(participatingIds).map((id) => {
         const info = userMap.get(id) || { name: 'Membro do Time', image: '' };
         const totalSecs = weekSecondsMap.get(id) || 0;
         const todaySecs = todaySecondsMap.get(id) || 0;
@@ -145,7 +150,7 @@ export async function GET() {
           rank: 0,
           userId: id,
           isCurrentUser: id === userId,
-          isPublic: Boolean(profileSettings[id]),
+          isPublic: Boolean(userSettings[id]?.isPublic),
           name: info.name,
           imageUrl: info.image,
           hours: Number((totalSecs / 3600).toFixed(1)),
@@ -170,6 +175,7 @@ export async function GET() {
 
       return NextResponse.json({
         currentUserId: userId,
+        mySettings,
         weekInfo: { label, daysLeft },
         leaderboard,
         lastWeekReport:
@@ -180,10 +186,39 @@ export async function GET() {
     }
 
     // === MODO PRODUÇÃO REAL (MONGODB) ===
-    const publicProfiles = await UserProfile.find({ isPublic: true }, 'userId isPublic').lean();
-    const publicSet = new Set<string>(publicProfiles.map((p) => String(p.userId)));
+    const allProfiles = await UserProfile.find({}, 'userId isPublic participateInRanking').lean();
+    const publicSet = new Set<string>();
+    const participatingIds = new Set<string>();
+    let mySettings = { isPublic: false, participateInRanking: false };
 
-    const allSessions = await StudySession.find({}, 'userId createdAt').lean();
+    allProfiles.forEach((p) => {
+      const uid = String(p.userId);
+      if (p.isPublic) publicSet.add(uid);
+      if (p.participateInRanking) participatingIds.add(uid);
+      if (uid === userId) {
+        mySettings = {
+          isPublic: Boolean(p.isPublic),
+          participateInRanking: Boolean(p.participateInRanking),
+        };
+      }
+    });
+
+    const participatingList = Array.from(participatingIds);
+
+    if (participatingList.length === 0) {
+      return NextResponse.json({
+        currentUserId: userId,
+        mySettings,
+        weekInfo: { label, daysLeft },
+        leaderboard: [],
+        lastWeekReport: null,
+      });
+    }
+
+    const allSessions = await StudySession.find(
+      { userId: { $in: participatingList } },
+      'userId createdAt'
+    ).lean();
     const userDates = new Map<string, Set<string>>();
 
     allSessions.forEach((session) => {
@@ -224,17 +259,17 @@ export async function GET() {
     });
 
     const todaySessionsAggregate = await StudySession.aggregate([
-      { $match: { createdAt: { $gte: startOfToday } } },
+      { $match: { userId: { $in: participatingList }, createdAt: { $gte: startOfToday } } },
       { $group: { _id: '$userId', totalSeconds: { $sum: '$durationInSeconds' } } },
     ]);
 
     const todayHoursMap = new Map<string, number>();
     todaySessionsAggregate.forEach((item) => {
-      todayHoursMap.set(item._id, Number((item.totalSeconds / 3600).toFixed(1)));
+      todayHoursMap.set(String(item._id), Number((item.totalSeconds / 3600).toFixed(1)));
     });
 
     const sessionsAggregate = await StudySession.aggregate([
-      { $match: { createdAt: { $gte: startDate, $lte: endDate } } },
+      { $match: { userId: { $in: participatingList }, createdAt: { $gte: startDate, $lte: endDate } } },
       { $group: { _id: '$userId', totalSeconds: { $sum: '$durationInSeconds' } } },
       { $sort: { totalSeconds: -1 } },
     ]);
@@ -257,20 +292,21 @@ export async function GET() {
       };
     });
 
-    clerkUsersResponse.data.forEach((u) => {
-      if (!seenUserIds.has(u.id)) {
-        seenUserIds.add(u.id);
-        const userData = userMap.get(u.id) || { name: 'Membro do Time', image: '' };
+    // Inclui também participantes optantes que ainda estão com 0h nesta semana
+    participatingList.forEach((uid) => {
+      if (!seenUserIds.has(uid)) {
+        seenUserIds.add(uid);
+        const userData = userMap.get(uid) || { name: 'Membro do Time', image: '' };
         leaderboard.push({
           rank: leaderboard.length + 1,
-          userId: u.id,
-          isCurrentUser: u.id === userId,
-          isPublic: publicSet.has(u.id),
+          userId: uid,
+          isCurrentUser: uid === userId,
+          isPublic: publicSet.has(uid),
           name: userData.name,
           imageUrl: userData.image,
           hours: 0,
-          hoursToday: todayHoursMap.get(u.id) || 0,
-          streak: userStreaks.get(u.id) || 0,
+          hoursToday: todayHoursMap.get(uid) || 0,
+          streak: userStreaks.get(uid) || 0,
         });
       }
     });
@@ -281,7 +317,7 @@ export async function GET() {
     });
 
     const pastSessionsAggregate = await StudySession.aggregate([
-      { $match: { createdAt: { $gte: lastStartDate, $lte: lastEndDate } } },
+      { $match: { userId: { $in: participatingList }, createdAt: { $gte: lastStartDate, $lte: lastEndDate } } },
       { $group: { _id: '$userId', totalSeconds: { $sum: '$durationInSeconds' } } },
       { $sort: { totalSeconds: -1 } },
     ]);
@@ -289,12 +325,13 @@ export async function GET() {
     const pastStandings = pastSessionsAggregate.map((item, index) => ({
       rank: index + 1,
       userId: String(item._id),
-      name: userMap.get(item._id)?.name || 'Membro do Time',
+      name: userMap.get(String(item._id))?.name || 'Membro do Time',
       hours: Number((item.totalSeconds / 3600).toFixed(1)),
     }));
 
     return NextResponse.json({
       currentUserId: userId,
+      mySettings,
       weekInfo: { label, daysLeft },
       leaderboard,
       lastWeekReport:

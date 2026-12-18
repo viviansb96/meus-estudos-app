@@ -76,7 +76,7 @@ interface DashboardNotification {
   createdAt: string;
 }
 
-const SNOOZE_SESSION_KEY = 'studytracker_home_notif_snoozed_v2';
+const SNOOZE_SESSION_KEY = 'studytracker_home_notif_snoozed_v3';
 
 export default function Home() {
   const {

@@ -26,7 +26,18 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json();
-    const { name, categoryName, status, investment, startDate, endDate, certificationDate, expirationDate, manualHours } = body;
+    const {
+      name,
+      categoryName,
+      status,
+      investment,
+      startDate,
+      endDate,
+      certificationDate,
+      expirationDate,
+      manualHours,
+      isPrivateOnProfile,
+    } = body;
 
     if (!name || !String(name).trim()) {
       return NextResponse.json({ error: 'O nome do estudo é obrigatório.' }, { status: 400 });
@@ -43,6 +54,7 @@ export async function POST(request: Request) {
         endDate,
         certificationDate,
         expirationDate,
+        isPrivateOnProfile: Boolean(isPrivateOnProfile),
       });
       return NextResponse.json({ success: true, content: mockCreated }, { status: 201 });
     }
@@ -66,6 +78,7 @@ export async function POST(request: Request) {
       endDate: endDate ? new Date(endDate) : undefined,
       certificationDate: certificationDate ? new Date(certificationDate) : undefined,
       expirationDate: expirationDate ? new Date(expirationDate) : undefined,
+      isPrivateOnProfile: Boolean(isPrivateOnProfile),
     });
 
     return NextResponse.json({ success: true, content: newContent }, { status: 201 });
@@ -106,7 +119,19 @@ export async function PUT(request: Request) {
     if (!userId) return NextResponse.json({ error: 'Não autorizado' }, { status: 401 });
 
     const body = await request.json();
-    const { id, name, categoryName, status, investment, startDate, endDate, certificationDate, expirationDate, manualHours } = body;
+    const {
+      id,
+      name,
+      categoryName,
+      status,
+      investment,
+      startDate,
+      endDate,
+      certificationDate,
+      expirationDate,
+      manualHours,
+      isPrivateOnProfile,
+    } = body;
 
     if (!id) {
       return NextResponse.json({ error: 'ID do registro ausente' }, { status: 400 });
@@ -119,7 +144,7 @@ export async function PUT(request: Request) {
     if (isLocalMockEnabled()) {
       const updatedMock = updateMockContent(userId, id, {
         ...(name !== undefined ? { name: String(name).trim() } : {}),
-        ...(categoryName !== undefined ? { categoryName: String(categoryName || '').trim() || 'Outros' } : {}),
+        ...(categoryName !== undefined ? { categoryName: String(categoryName || '').trim() || 'Estudo Livre & Geral' } : {}),
         ...(status !== undefined ? { status } : {}),
         ...(investment !== undefined ? { investment } : {}),
         ...(manualHours !== undefined ? { manualHours } : {}),
@@ -127,6 +152,7 @@ export async function PUT(request: Request) {
         ...(endDate !== undefined ? { endDate } : {}),
         ...(certificationDate !== undefined ? { certificationDate } : {}),
         ...(expirationDate !== undefined ? { expirationDate } : {}),
+        ...(isPrivateOnProfile !== undefined ? { isPrivateOnProfile: Boolean(isPrivateOnProfile) } : {}),
       });
       if (!updatedMock) {
         return NextResponse.json({ error: 'Registro não encontrado' }, { status: 404 });
@@ -143,7 +169,7 @@ export async function PUT(request: Request) {
     }
 
     if (categoryName !== undefined) {
-      const resolvedCategoryName = String(categoryName || '').trim() || 'Outros';
+      const resolvedCategoryName = String(categoryName || '').trim() || 'Estudo Livre & Geral';
       let category = await Category.findOne({ name: resolvedCategoryName, userId });
       if (!category) {
         category = await Category.create({ name: resolvedCategoryName, userId });
@@ -154,6 +180,7 @@ export async function PUT(request: Request) {
     if (status !== undefined) updateFields.status = status;
     if (investment !== undefined) updateFields.investment = Number(investment) || 0;
     if (manualHours !== undefined) updateFields.manualHours = Number(manualHours) || 0;
+    if (isPrivateOnProfile !== undefined) updateFields.isPrivateOnProfile = Boolean(isPrivateOnProfile);
     if (startDate !== undefined) updateFields.startDate = startDate ? new Date(startDate) : new Date();
     if (endDate !== undefined) updateFields.endDate = endDate ? new Date(endDate) : null;
     if (certificationDate !== undefined) updateFields.certificationDate = certificationDate ? new Date(certificationDate) : null;

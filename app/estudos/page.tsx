@@ -21,6 +21,9 @@ import {
   Globe,
   Lock,
   HelpCircle,
+  Trophy,
+  EyeOff,
+  Eye,
 } from 'lucide-react';
 import { PROFESSIONAL_CATEGORIES } from '@/lib/categories';
 
@@ -35,6 +38,7 @@ interface EstudoItem {
   endDate?: string;
   certificationDate?: string;
   expirationDate?: string;
+  isPrivateOnProfile?: boolean;
 }
 
 function FieldInfo({ text }: { text: string }) {
@@ -77,9 +81,11 @@ export default function EstudosPage() {
   const [statusFilter, setStatusFilter] = useState<string>('Todos');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Visibilidade do Perfil Público
+  // Configurações globais do usuário (Perfil Público + Participação no Ranking)
   const [isPublicProfile, setIsPublicProfile] = useState(false);
-  const [isUpdatingVisibility, setIsUpdatingVisibility] = useState(false);
+  const [participateInRanking, setParticipateInRanking] = useState(false);
+  const [isUpdatingSettings, setIsUpdatingSettings] = useState(false);
+  const [togglingCertPrivacyId, setTogglingCertPrivacyId] = useState<string | null>(null);
 
   // Estados do Formulário Principal
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -87,6 +93,7 @@ export default function EstudosPage() {
   const [categoryName, setCategoryName] = useState('');
   const [isCategoryMenuOpen, setIsCategoryMenuOpen] = useState(false);
   const [status, setStatus] = useState('Em Andamento');
+  const [isPrivateOnProfile, setIsPrivateOnProfile] = useState(false);
   const [investment, setInvestment] = useState('');
   const [manualHours, setManualHours] = useState('');
   const [startDate, setStartDate] = useState('');
@@ -148,6 +155,7 @@ export default function EstudosPage() {
       if (resProfile.ok) {
         const profData = await resProfile.json();
         setIsPublicProfile(Boolean(profData.isPublic));
+        setParticipateInRanking(Boolean(profData.participateInRanking));
       }
     } catch (error) {
       console.warn('Aviso ao carregar estudos:', error);
@@ -161,8 +169,8 @@ export default function EstudosPage() {
   }, [fetchEstudos]);
 
   const toggleProfileVisibility = async () => {
-    if (isUpdatingVisibility) return;
-    setIsUpdatingVisibility(true);
+    if (isUpdatingSettings) return;
+    setIsUpdatingSettings(true);
     const nextVal = !isPublicProfile;
     try {
       const res = await fetch('/api/public-profile', {
@@ -174,7 +182,7 @@ export default function EstudosPage() {
         setIsPublicProfile(nextVal);
         showToast(
           nextVal
-            ? 'Perfil Público ativado! Apenas trilhas ativas, ofensiva e horas ficam visíveis.'
+            ? 'Perfil Público ativado! Apenas certificações concluídas não privadas e suas horas ficam visíveis.'
             : 'Seu perfil voltou a ficar Privado.',
           'success'
         );
@@ -184,7 +192,72 @@ export default function EstudosPage() {
     } catch {
       showToast('Erro de conexão ao atualizar perfil.', 'error');
     } finally {
-      setIsUpdatingVisibility(false);
+      setIsUpdatingSettings(false);
+    }
+  };
+
+  const toggleRankingParticipation = async () => {
+    if (isUpdatingSettings) return;
+    setIsUpdatingSettings(true);
+    const nextVal = !participateInRanking;
+    try {
+      const res = await fetch('/api/public-profile', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ participateInRanking: nextVal }),
+      });
+      if (res.ok) {
+        setParticipateInRanking(nextVal);
+        showToast(
+          nextVal
+            ? 'Você entrou na Liga Semanal do Ranking!'
+            : 'Você saiu da classificação do Ranking.',
+          'success'
+        );
+      } else {
+        showToast('Não foi possível atualizar participação no Ranking.', 'error');
+      }
+    } catch {
+      showToast('Erro de conexão.', 'error');
+    } finally {
+      setIsUpdatingSettings(false);
+    }
+  };
+
+  // Alterna com 1 clique se uma certificação CONCLUÍDA deve ficar privada no Perfil Público
+  const handleToggleCertPrivacy = async (estudo: EstudoItem) => {
+    if (togglingCertPrivacyId) return;
+    setTogglingCertPrivacyId(estudo._id);
+    const nextPrivate = !estudo.isPrivateOnProfile;
+
+    try {
+      const res = await fetch('/api/contents', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: estudo._id,
+          isPrivateOnProfile: nextPrivate,
+        }),
+      });
+      if (res.ok) {
+        setEstudos((prev) =>
+          prev.map((item) =>
+            item._id === estudo._id ? { ...item, isPrivateOnProfile: nextPrivate } : item
+          )
+        );
+        showToast(
+          nextPrivate
+            ? `"${estudo.name}" agora está privada e oculta do seu Perfil Público.`
+            : `"${estudo.name}" agora está visível no seu Perfil Público!`,
+          'success'
+        );
+      } else {
+        showToast('Erro ao atualizar privacidade da certificação.', 'error');
+      }
+    } catch {
+      showToast('Erro de conexão.', 'error');
+    } finally {
+      setTogglingCertPrivacyId(null);
     }
   };
 
@@ -239,6 +312,7 @@ export default function EstudosPage() {
     setName(estudo.name);
     setCategoryName(estudo.categoryId?.name || '');
     setStatus(estudo.status || 'Em Andamento');
+    setIsPrivateOnProfile(Boolean(estudo.isPrivateOnProfile));
     setInvestment(estudo.investment ? String(estudo.investment) : '');
     setManualHours(estudo.manualHours ? String(Number(estudo.manualHours.toFixed(2))) : '');
     setStartDate(estudo.startDate ? estudo.startDate.split('T')[0] : '');
@@ -253,6 +327,7 @@ export default function EstudosPage() {
     setName('');
     setCategoryName('');
     setStatus('Em Andamento');
+    setIsPrivateOnProfile(false);
     setInvestment('');
     setManualHours('');
     setStartDate('');
@@ -277,6 +352,7 @@ export default function EstudosPage() {
       name: name.trim(),
       categoryName: categoryName || 'Estudo Livre & Geral',
       status,
+      isPrivateOnProfile: status === 'Concluída' ? isPrivateOnProfile : false,
       investment,
       manualHours,
       startDate,
@@ -510,24 +586,47 @@ export default function EstudosPage() {
         </div>
       )}
 
-      {/* CABEÇALHO + CONTROLE DE PERFIL PÚBLICO */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-[#0d1c16]/90 border border-[#193329] rounded-3xl px-6 py-5 shadow-lg">
+      {/* CABEÇALHO + CONTROLES DE RANKING OPCIONAL & PERFIL PÚBLICO */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 bg-[#0d1c16]/90 border border-[#193329] rounded-3xl px-6 py-5 shadow-lg">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
             Trilhas & <span className="text-emerald-400">Certificações</span>
           </h1>
           <p className="text-xs sm:text-sm text-slate-400 mt-1">
-            Organize suas certificações, metas de conclusão de trilha, validades e investimentos.
+            Gerencie suas trilhas e escolha quais certificações concluídas deseja exibir no seu Perfil Público.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Toggle de Participação no Ranking */}
+          <div className="flex items-center gap-2 bg-[#07110e] border border-[#193329] px-3.5 py-2 rounded-2xl">
+            <button
+              type="button"
+              onClick={toggleRankingParticipation}
+              disabled={isUpdatingSettings}
+              className="flex items-center gap-2 text-xs font-semibold cursor-pointer"
+            >
+              <Trophy size={14} className={participateInRanking ? 'text-yellow-400' : 'text-slate-500'} />
+              <span className={participateInRanking ? 'text-yellow-300' : 'text-slate-300'}>
+                Ranking: {participateInRanking ? 'Participando' : 'Fora'}
+              </span>
+              <span
+                className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center ${
+                  participateInRanking ? 'bg-emerald-500 justify-end' : 'bg-slate-700 justify-start'
+                }`}
+              >
+                <span className="w-4 h-4 rounded-full bg-white shadow-sm" />
+              </span>
+            </button>
+            <FieldInfo text="Participar do Ranking é opcional. Quando desativado, seu nome e suas horas não aparecem na classificação da Liga Semanal." />
+          </div>
+
           {/* Toggle de Perfil Público */}
-          <div className="flex items-center gap-2.5 bg-[#07110e] border border-[#193329] px-3.5 py-2 rounded-2xl">
+          <div className="flex items-center gap-2 bg-[#07110e] border border-[#193329] px-3.5 py-2 rounded-2xl">
             <button
               type="button"
               onClick={toggleProfileVisibility}
-              disabled={isUpdatingVisibility}
+              disabled={isUpdatingSettings}
               className="flex items-center gap-2 text-xs font-semibold cursor-pointer"
             >
               {isPublicProfile ? (
@@ -546,7 +645,7 @@ export default function EstudosPage() {
                 <span className="w-4 h-4 rounded-full bg-white shadow-sm" />
               </span>
             </button>
-            <FieldInfo text="Quando Público, outros usuários no Ranking veem SOMENTE suas certificações ativas, ofensiva e horas de estudo (diária, semanal e mensal). Valores investidos, metas de datas e itens concluídos/pausados permanecem 100% privados." />
+            <FieldInfo text="Quando Público, outros membros veem SOMENTE suas certificações concluídas que não estiverem marcadas como privadas, além de ofensiva e horas. Estudos em andamento, pausados, valores e datas jamais aparecem." />
           </div>
 
           {!isFormOpen ? (
@@ -621,7 +720,7 @@ export default function EstudosPage() {
         </div>
       )}
 
-      {/* ÁREA PRINCIPAL: FORMULÁRIO COM GUIA DE INFORMAÇÕES OU TABELA */}
+      {/* ÁREA PRINCIPAL: FORMULÁRIO OU TABELA */}
       {isFormOpen ? (
         <section className="bg-[#0d1c16]/95 border border-emerald-500/20 rounded-3xl p-6 sm:p-8 shadow-2xl max-w-4xl mx-auto relative">
           <div className="absolute inset-x-0 top-0 h-1 rounded-t-3xl bg-gradient-to-r from-emerald-400 via-teal-400 to-emerald-500" />
@@ -634,7 +733,6 @@ export default function EstudosPage() {
               {editingId ? 'Editar Trilha / Certificação' : 'Cadastrar Trilha / Certificação'}
             </h2>
 
-            {/* Botão Geral de Info de Preenchimento */}
             <button
               type="button"
               onClick={() => setShowFormGuide((v) => !v)}
@@ -656,16 +754,13 @@ export default function EstudosPage() {
               </p>
               <ul className="list-disc pl-5 space-y-1 text-slate-300/90 leading-relaxed">
                 <li>
-                  <strong>Apenas o Nome é obrigatório.</strong> Você pode cadastrar tanto certificações oficiais quanto cursos, laboratórios ou idiomas.
+                  <strong>Apenas o Nome é obrigatório.</strong> Você pode cadastrar certificações oficiais, cursos, laboratórios ou idiomas.
                 </li>
                 <li>
-                  <strong>Estudo avulso sem certificação:</strong> se quiser apenas contabilizar horas soltas sem criar item aqui, você também pode usar a opção <em>Estudo Livre (Sem Certificação)</em> direto no Dashboard.
+                  <strong>Exibição no Perfil Público:</strong> somente certificações com status <em>Concluída</em> aparecem no seu Perfil Público — e você pode marcar qualquer uma delas como <strong>Privada no Perfil</strong> caso não queira exibi-la.
                 </li>
                 <li>
-                  <strong>Meta de Conclusão da Trilha:</strong> serve como seu objetivo pessoal para terminar o conteúdo (não bloqueia seus estudos caso passe da data).
-                </li>
-                <li>
-                  <strong>Privacidade garantida:</strong> valores investidos e datas de meta/validade nunca aparecem para outros usuários, mesmo se você ativar o Perfil Público.
+                  <strong>Meta de Conclusão da Trilha:</strong> objetivo pessoal para concluir a trilha de estudos (ajustável quando precisar).
                 </li>
               </ul>
             </div>
@@ -764,7 +859,7 @@ export default function EstudosPage() {
             <div className="space-y-1.5">
               <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center">
                 Status
-                <FieldInfo text="'Em Andamento' disponibiliza esta trilha no cronômetro do Dashboard (e no Perfil Público, se ativo). 'Pausada' congela temporariamente e 'Concluída' marca como finalizada." />
+                <FieldInfo text="'Em Andamento' disponibiliza no cronômetro do Dashboard (privado). 'Concluída' habilita para exibição no seu Perfil Público (podendo ser privada individualmente)." />
               </label>
               <select
                 value={status}
@@ -792,6 +887,45 @@ export default function EstudosPage() {
                 placeholder="Ex: 12.5"
               />
             </div>
+
+            {/* Opção de privar individualmente quando o status é Concluída */}
+            {status === 'Concluída' && (
+              <div className="md:col-span-2 flex items-center justify-between gap-4 p-4 rounded-2xl bg-[#07110e] border border-sky-500/25">
+                <div className="flex items-start gap-3">
+                  <div
+                    className={`p-2 rounded-xl border mt-0.5 ${
+                      isPrivateOnProfile
+                        ? 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+                        : 'bg-sky-500/15 border-sky-500/30 text-sky-300'
+                    }`}
+                  >
+                    {isPrivateOnProfile ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </div>
+                  <div>
+                    <p className="text-sm font-bold text-white">
+                      {isPrivateOnProfile
+                        ? 'Certificação Privada (oculta do seu Perfil Público)'
+                        : 'Visível no seu Perfil Público (se o perfil estiver público)'}
+                    </p>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Somente certificações concluídas aparecem no seu Perfil Público. Ative ao lado caso queira ocultar especificamente esta conquista.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setIsPrivateOnProfile((v) => !v)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold border shrink-0 transition-all cursor-pointer ${
+                    isPrivateOnProfile
+                      ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                      : 'bg-sky-500/15 border-sky-500/35 text-sky-300'
+                  }`}
+                >
+                  {isPrivateOnProfile ? 'Privada no Perfil' : 'Privar no Perfil'}
+                </button>
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center">
@@ -931,7 +1065,7 @@ export default function EstudosPage() {
                 <thead className="bg-[#08120e] border-b border-[#162d24] text-[11px] uppercase text-slate-500 font-bold tracking-wider">
                   <tr>
                     <th className="px-6 py-4">Trilha & Categoria</th>
-                    <th className="px-6 py-4">Status</th>
+                    <th className="px-6 py-4">Status & Perfil</th>
                     <th className="px-6 py-4">Início & Meta</th>
                     <th className="px-6 py-4">Certificação / Validade</th>
                     <th className="px-6 py-4 text-center">Investimento</th>
@@ -940,82 +1074,118 @@ export default function EstudosPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#152b22]">
-                  {filteredEstudos.map((estudo) => (
-                    <tr key={estudo._id} className="hover:bg-emerald-500/[0.03] transition-colors">
-                      <td className="px-6 py-4">
-                        <p className="font-bold text-slate-100 text-base">{estudo.name}</p>
-                        <p className="text-xs text-emerald-400/80 mt-0.5">{estudo.categoryId?.name || '—'}</p>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider border ${getStatusBadgeStyle(
-                            estudo.status
-                          )}`}
-                        >
-                          {estudo.status || 'Em Andamento'}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-xs">
-                        <div className="text-slate-300">
-                          <span className="text-slate-500">Início: </span>
-                          {formatDate(estudo.startDate)}
-                        </div>
-                        <div className="text-slate-300 mt-1">
-                          <span className="text-slate-500">Meta: </span>
-                          {formatDate(estudo.endDate)}
-                        </div>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-xs">
-                        <div className="text-slate-300">
-                          <span className="text-slate-500">Cert.: </span>
-                          {formatDate(estudo.certificationDate)}
-                        </div>
-                        <div className="text-slate-300 mt-1">
-                          <span className="text-slate-500">Exp.: </span>
-                          {formatDate(estudo.expirationDate)}
-                        </div>
-                        {getExpirationAlert(estudo.expirationDate)}
-                      </td>
-                      <td className="px-6 py-4 text-center font-medium whitespace-nowrap">
-                        {estudo.investment
-                          ? Number(estudo.investment).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-                          : '—'}
-                      </td>
-                      <td className="px-6 py-4 text-center whitespace-nowrap">
-                        <span className="bg-[#07110e] px-3 py-1.5 rounded-xl border border-[#193329] text-emerald-300 font-mono font-bold text-xs inline-flex items-center gap-1">
-                          {formatHoursMinutes(estudo.manualHours || 0)}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="flex items-center justify-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setAddHoursPopup({ isOpen: true, estudo, hours: '' })}
-                            className="bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500 hover:text-[#06110d] p-2 rounded-xl border border-emerald-500/25 transition-all cursor-pointer"
-                            title="Adicionar Horas"
-                          >
-                            <Plus size={15} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleEdit(estudo)}
-                            className="text-slate-400 hover:text-emerald-300 bg-[#07110e] hover:border-emerald-500/35 p-2 rounded-xl border border-[#193329] transition-all cursor-pointer"
-                            title="Editar"
-                          >
-                            <Edit2 size={15} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(estudo)}
-                            className="text-slate-400 hover:text-red-400 bg-[#07110e] hover:border-red-500/35 p-2 rounded-xl border border-[#193329] transition-all cursor-pointer"
-                            title="Excluir"
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                  {filteredEstudos.map((estudo) => {
+                    const isCompleted = estudo.status === 'Concluída';
+                    const isPrivateCert = Boolean(estudo.isPrivateOnProfile);
+
+                    return (
+                      <tr key={estudo._id} className="hover:bg-emerald-500/[0.03] transition-colors">
+                        <td className="px-6 py-4">
+                          <p className="font-bold text-slate-100 text-base">{estudo.name}</p>
+                          <p className="text-xs text-emerald-400/80 mt-0.5">{estudo.categoryId?.name || '—'}</p>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <div className="flex flex-col items-start gap-1.5">
+                            <span
+                              className={`inline-flex items-center px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider border ${getStatusBadgeStyle(
+                                estudo.status
+                              )}`}
+                            >
+                              {estudo.status || 'Em Andamento'}
+                            </span>
+
+                            {/* Botão rápido de privacidade exclusiva para Certificações Concluídas */}
+                            {isCompleted && (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleCertPrivacy(estudo)}
+                                disabled={togglingCertPrivacyId === estudo._id}
+                                title={
+                                  isPrivateCert
+                                    ? 'Oculta do seu Perfil Público. Clique para tornar visível.'
+                                    : 'Visível no seu Perfil Público. Clique para privar esta certificação.'
+                                }
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-all cursor-pointer ${
+                                  isPrivateCert
+                                    ? 'bg-amber-500/10 border-amber-500/30 text-amber-300 hover:bg-amber-500/20'
+                                    : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300 hover:bg-emerald-500/20'
+                                }`}
+                              >
+                                {isPrivateCert ? (
+                                  <>
+                                    <Lock size={10} /> Privada no Perfil
+                                  </>
+                                ) : (
+                                  <>
+                                    <Globe size={10} /> Visível no Perfil
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-xs">
+                          <div className="text-slate-300">
+                            <span className="text-slate-500">Início: </span>
+                            {formatDate(estudo.startDate)}
+                          </div>
+                          <div className="text-slate-300 mt-1">
+                            <span className="text-slate-500">Meta: </span>
+                            {formatDate(estudo.endDate)}
+                          </div>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-xs">
+                          <div className="text-slate-300">
+                            <span className="text-slate-500">Cert.: </span>
+                            {formatDate(estudo.certificationDate)}
+                          </div>
+                          <div className="text-slate-300 mt-1">
+                            <span className="text-slate-500">Exp.: </span>
+                            {formatDate(estudo.expirationDate)}
+                          </div>
+                          {getExpirationAlert(estudo.expirationDate)}
+                        </td>
+                        <td className="px-6 py-4 text-center font-medium whitespace-nowrap">
+                          {estudo.investment
+                            ? Number(estudo.investment).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+                            : '—'}
+                        </td>
+                        <td className="px-6 py-4 text-center whitespace-nowrap">
+                          <span className="bg-[#07110e] px-3 py-1.5 rounded-xl border border-[#193329] text-emerald-300 font-mono font-bold text-xs inline-flex items-center gap-1">
+                            {formatHoursMinutes(estudo.manualHours || 0)}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4">
+                          <div className="flex items-center justify-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setAddHoursPopup({ isOpen: true, estudo, hours: '' })}
+                              className="bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500 hover:text-[#06110d] p-2 rounded-xl border border-emerald-500/25 transition-all cursor-pointer"
+                              title="Adicionar Horas"
+                            >
+                              <Plus size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleEdit(estudo)}
+                              className="text-slate-400 hover:text-emerald-300 bg-[#07110e] hover:border-emerald-500/35 p-2 rounded-xl border border-[#193329] transition-all cursor-pointer"
+                              title="Editar"
+                            >
+                              <Edit2 size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(estudo)}
+                              className="text-slate-400 hover:text-red-400 bg-[#07110e] hover:border-red-500/35 p-2 rounded-xl border border-[#193329] transition-all cursor-pointer"
+                              title="Excluir"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

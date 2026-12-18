@@ -9,9 +9,9 @@ import {
   createMockPoke,
 } from '@/lib/localMockStore';
 
-const FEATURE_ANNOUNCEMENT_TITLE = 'Novidades disponíveis no StudyTracker!';
+const FEATURE_ANNOUNCEMENT_TITLE = 'Novidades da Plataforma & Liga Semanal!';
 const FEATURE_ANNOUNCEMENT_MESSAGE =
-  'Agora você conta com: (1) Estudo Livre sem vínculo com certificação, (2) Guia explicativo nos campos e categorias, (3) Cutucadas motivacionais entre colegas no Ranking e (4) Opção de Perfil Público seguro (exibindo apenas trilha ativa, ofensiva e horas).';
+  'Agora você conta com Participação Opcional no Ranking Semanal, Perfil Público exibindo apenas certificações concluídas (com opção de privar individualmente), Estudo Livre, Lançamento Manual, Guia de Campos (i) e Cutucadas.';
 
 // GET: lista notificações não lidas do usuário logado
 export async function GET() {
@@ -26,7 +26,7 @@ export async function GET() {
 
     await connectDB();
 
-    // Garante que o aviso de novas funcionalidades exista uma única vez por usuário
+    // Garante que a versão atual do comunicado de novidades apareça uma única vez (arquivando versões antigas)
     const existingFeatureNotif = await Notification.findOne({
       recipientId: userId,
       type: 'feature',
@@ -34,6 +34,10 @@ export async function GET() {
     }).lean();
 
     if (!existingFeatureNotif) {
+      await Notification.updateMany(
+        { recipientId: userId, type: 'feature' },
+        { $set: { read: true } }
+      );
       await Notification.create({
         recipientId: userId,
         type: 'feature',
