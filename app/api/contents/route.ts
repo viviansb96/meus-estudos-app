@@ -3,6 +3,20 @@ import { auth } from '@clerk/nextjs/server';
 import connectDB from '@/lib/db';
 import Content from '@/models/Content';
 import Category from '@/models/Category';
+import {
+  isLocalMockEnabled,
+  getMockContents,
+  createMockContent,
+  updateMockContent,
+  deleteMockContent,
+} from '@/lib/localMockStore';
+
+function getErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof Error && (error.name === 'MongooseServerSelectionError' || error.message.includes('ECONNREFUSED') || error.message.includes('MONGODB_URI'))) {
+    return 'Banco de dados indisponível. Verifique a variável MONGODB_URI no .env.local.';
+  }
+  return fallback;
+}
 
 export async function POST(request: Request) {
   try {
@@ -12,58 +26,77 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json();
-    const { name, categoryName, status, investment, startDate, certificationDate, expirationDate, manualHours } = body;
+    const { name, categoryName, status, investment, startDate, endDate, certificationDate, expirationDate, manualHours } = body;
+
+    if (!name || !String(name).trim()) {
+      return NextResponse.json({ error: 'O nome do estudo é obrigatório.' }, { status: 400 });
+    }
+
+    if (isLocalMockEnabled()) {
+      const mockCreated = createMockContent(userId, {
+        name: String(name).trim(),
+        categoryName: String(categoryName || '').trim() || 'Estudo Livre & Geral',
+        status: status || 'Em Andamento',
+        investment: Number(investment) || 0,
+        manualHours: Number(manualHours) || 0,
+        startDate,
+        endDate,
+        certificationDate,
+        expirationDate,
+      });
+      return NextResponse.json({ success: true, content: mockCreated }, { status: 201 });
+    }
 
     await connectDB();
 
-    // 1. Verifica se a categoria existe. Se não, cria uma nova.
-    let category = await Category.findOne({ name: categoryName, userId });
+    const resolvedCategoryName = String(categoryName || '').trim() || 'Estudo Livre & Geral';
+    let category = await Category.findOne({ name: resolvedCategoryName, userId });
     if (!category) {
-      category = await Category.create({ name: categoryName, userId });
+      category = await Category.create({ name: resolvedCategoryName, userId });
     }
 
-    // 2. Prepara os dados para salvar
     const newContent = await Content.create({
-        name,
-        categoryId: category._id,
-        userId,
-        investment: Number(investment) || 0,
-        manualHours: Number(manualHours) || 0, // <--- ADICIONE ESTA LINHA AQUI
-        startDate: startDate ? new Date(startDate) : new Date(),
-        certificationDate: certificationDate ? new Date(certificationDate) : undefined,
-        expirationDate: expirationDate ? new Date(expirationDate) : undefined,
+      name: String(name).trim(),
+      categoryId: category._id,
+      userId,
+      status: status || 'Em Andamento',
+      investment: Number(investment) || 0,
+      manualHours: Number(manualHours) || 0,
+      startDate: startDate ? new Date(startDate) : new Date(),
+      endDate: endDate ? new Date(endDate) : undefined,
+      certificationDate: certificationDate ? new Date(certificationDate) : undefined,
+      expirationDate: expirationDate ? new Date(expirationDate) : undefined,
     });
 
     return NextResponse.json({ success: true, content: newContent }, { status: 201 });
-    
   } catch (error) {
-    console.error("Erro ao salvar conteúdo:", error);
-    return NextResponse.json({ error: 'Erro interno no servidor' }, { status: 500 });
+    console.error('Erro ao salvar conteúdo:', error);
+    return NextResponse.json({ error: getErrorMessage(error, 'Erro interno no servidor') }, { status: 500 });
   }
 }
 
-// ... (mantenha o código da função POST que já está aí)
-
-export async function GET(request: Request) {
+export async function GET() {
   try {
     const { userId } = await auth();
     if (!userId) {
       return NextResponse.json({ error: 'Não autorizado' }, { status: 401 });
     }
 
+    if (isLocalMockEnabled()) {
+      const contents = getMockContents(userId);
+      return NextResponse.json({ contents }, { status: 200 });
+    }
+
     await connectDB();
 
-    // Busca todos os conteúdos do usuário, ordenados do mais recente para o mais antigo,
-    // e usa o .populate para trazer o 'name' da categoria associada.
     const contents = await Content.find({ userId })
       .populate('categoryId', 'name')
       .sort({ createdAt: -1 });
 
     return NextResponse.json({ contents }, { status: 200 });
-    
   } catch (error) {
-    console.error("Erro ao buscar conteúdos:", error);
-    return NextResponse.json({ error: 'Erro interno no servidor' }, { status: 500 });
+    console.error('Erro ao buscar conteúdos:', error);
+    return NextResponse.json({ error: getErrorMessage(error, 'Erro interno no servidor') }, { status: 500 });
   }
 }
 
@@ -75,35 +108,71 @@ export async function PUT(request: Request) {
     const body = await request.json();
     const { id, name, categoryName, status, investment, startDate, endDate, certificationDate, expirationDate, manualHours } = body;
 
-    await connectDB();
-
-    // Lida com a categoria personalizada
-    let category = await Category.findOne({ name: categoryName, userId });
-    if (!category) {
-      category = await Category.create({ name: categoryName, userId });
+    if (!id) {
+      return NextResponse.json({ error: 'ID do registro ausente' }, { status: 400 });
     }
 
-    // Atualiza o registro
+    if (name !== undefined && !String(name).trim()) {
+      return NextResponse.json({ error: 'O nome do estudo não pode ficar vazio.' }, { status: 400 });
+    }
+
+    if (isLocalMockEnabled()) {
+      const updatedMock = updateMockContent(userId, id, {
+        ...(name !== undefined ? { name: String(name).trim() } : {}),
+        ...(categoryName !== undefined ? { categoryName: String(categoryName || '').trim() || 'Outros' } : {}),
+        ...(status !== undefined ? { status } : {}),
+        ...(investment !== undefined ? { investment } : {}),
+        ...(manualHours !== undefined ? { manualHours } : {}),
+        ...(startDate !== undefined ? { startDate } : {}),
+        ...(endDate !== undefined ? { endDate } : {}),
+        ...(certificationDate !== undefined ? { certificationDate } : {}),
+        ...(expirationDate !== undefined ? { expirationDate } : {}),
+      });
+      if (!updatedMock) {
+        return NextResponse.json({ error: 'Registro não encontrado' }, { status: 404 });
+      }
+      return NextResponse.json({ success: true, content: updatedMock }, { status: 200 });
+    }
+
+    await connectDB();
+
+    const updateFields: Record<string, unknown> = {};
+
+    if (name !== undefined) {
+      updateFields.name = String(name).trim();
+    }
+
+    if (categoryName !== undefined) {
+      const resolvedCategoryName = String(categoryName || '').trim() || 'Outros';
+      let category = await Category.findOne({ name: resolvedCategoryName, userId });
+      if (!category) {
+        category = await Category.create({ name: resolvedCategoryName, userId });
+      }
+      updateFields.categoryId = category._id;
+    }
+
+    if (status !== undefined) updateFields.status = status;
+    if (investment !== undefined) updateFields.investment = Number(investment) || 0;
+    if (manualHours !== undefined) updateFields.manualHours = Number(manualHours) || 0;
+    if (startDate !== undefined) updateFields.startDate = startDate ? new Date(startDate) : new Date();
+    if (endDate !== undefined) updateFields.endDate = endDate ? new Date(endDate) : null;
+    if (certificationDate !== undefined) updateFields.certificationDate = certificationDate ? new Date(certificationDate) : null;
+    if (expirationDate !== undefined) updateFields.expirationDate = expirationDate ? new Date(expirationDate) : null;
+
     const updatedContent = await Content.findOneAndUpdate(
       { _id: id, userId },
-      {
-        name,
-        categoryId: category._id,
-        status,
-        investment: Number(investment) || 0,
-        manualHours: Number(manualHours) || 0,
-        startDate: startDate ? new Date(startDate) : null,
-        endDate: endDate ? new Date(endDate) : null,
-        certificationDate: certificationDate ? new Date(certificationDate) : null,
-        expirationDate: expirationDate ? new Date(expirationDate) : null,
-      },
-      { new: true } // Retorna o documento atualizado
-    );
+      { $set: updateFields },
+      { new: true }
+    ).populate('categoryId', 'name');
+
+    if (!updatedContent) {
+      return NextResponse.json({ error: 'Registro não encontrado' }, { status: 404 });
+    }
 
     return NextResponse.json({ success: true, content: updatedContent }, { status: 200 });
   } catch (error) {
-    console.error("Erro ao atualizar conteúdo:", error);
-    return NextResponse.json({ error: 'Erro interno no servidor' }, { status: 500 });
+    console.error('Erro ao atualizar conteúdo:', error);
+    return NextResponse.json({ error: getErrorMessage(error, 'Erro interno no servidor') }, { status: 500 });
   }
 }
 
@@ -112,20 +181,23 @@ export async function DELETE(request: Request) {
     const { userId } = await auth();
     if (!userId) return NextResponse.json({ error: 'Não autorizado' }, { status: 401 });
 
-    // Pega o ID que vem na URL (ex: /api/contents?id=123)
     const url = new URL(request.url);
     const id = url.searchParams.get('id');
 
     if (!id) return NextResponse.json({ error: 'ID ausente' }, { status: 400 });
 
+    if (isLocalMockEnabled()) {
+      deleteMockContent(userId, id);
+      return NextResponse.json({ success: true }, { status: 200 });
+    }
+
     await connectDB();
-    
-    // Procura o registro pelo ID e deleta
+
     await Content.findOneAndDelete({ _id: id, userId });
 
     return NextResponse.json({ success: true }, { status: 200 });
   } catch (error) {
-    console.error("Erro ao deletar conteúdo:", error);
-    return NextResponse.json({ error: 'Erro interno no servidor' }, { status: 500 });
+    console.error('Erro ao deletar conteúdo:', error);
+    return NextResponse.json({ error: getErrorMessage(error, 'Erro interno no servidor') }, { status: 500 });
   }
 }

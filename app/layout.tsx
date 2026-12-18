@@ -1,7 +1,27 @@
-import { ClerkProvider, UserButton } from '@clerk/nextjs';
+import type { Metadata } from 'next';
+import { ClerkProvider } from '@clerk/nextjs';
 import { ptBR } from '@clerk/localizations';
-import Link from 'next/link';
+import { Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
+import Navbar from './components/Navbar';
+import { TimerProvider } from './context/TimerContext';
 import './globals.css';
+
+const jakarta = Plus_Jakarta_Sans({
+  subsets: ['latin'],
+  variable: '--font-jakarta',
+  display: 'swap',
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ['latin'],
+  variable: '--font-jetbrains',
+  display: 'swap',
+});
+
+export const metadata: Metadata = {
+  title: 'StudyTracker — Gestão de Estudos & Certificações',
+  description: 'Acompanhe seu foco diário, certificações e ranking de estudos.',
+};
 
 export default function RootLayout({
   children,
@@ -10,48 +30,18 @@ export default function RootLayout({
 }) {
   return (
     <ClerkProvider localization={ptBR}>
-      <html lang="pt-BR" className="dark" style={{ colorScheme: 'dark' }}>
-        {/* O fundo de toda a aplicação será um verde bem escuro */}
-        <body className="bg-[#0b1713] text-slate-200 min-h-screen flex flex-col font-sans">
-          
-          {/* TopBar (Barra de Navegação) */}
-          <header className="flex items-center justify-between px-4 sm:px-6 py-4 bg-[#11241d] border-b border-[#1b362c]">
-            
-            {/* Lado Esquerdo: Logo e Menu PC */}
-            <div className="flex items-center gap-6">
-              <h1 className="text-lg sm:text-xl font-bold text-emerald-400">StudyTracker</h1>
-              <nav className="hidden sm:flex gap-4">
-                <Link href="/" className="text-sm hover:text-emerald-400 transition-colors">Dashboard</Link>
-                <Link href="/estudos" className="text-sm hover:text-emerald-400 transition-colors">Estudos</Link>
-                <Link href="/ranking" className="text-sm hover:text-emerald-400 transition-colors">Ranking</Link>
-              </nav>
-            </div>
-            
-            {/* Lado Direito: Menu Mobile e Avatar */}
-            <div className="flex items-center gap-3">
-              
-              {/* Navegação visível APENAS no mobile */}
-              <nav className="flex sm:hidden gap-1.5">
-                <Link href="/" className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-emerald-400 bg-[#162c23] border border-emerald-500/20">
-                  Dash
-                </Link>
-                <Link href="/estudos" className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-300 bg-[#0b1713] border border-[#1b362c]">
-                  Estudos
-                </Link>
-                <Link href="/ranking" className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-300 bg-[#0b1713] border border-[#1b362c]">
-                  Rank
-                </Link>
-              </nav>
-              
-              <UserButton />
-            </div>
-          </header>
-
-          {/* Conteúdo dinâmico das páginas */}
-          <main className="flex-1 p-4 md:p-8">
-            {children}
-          </main>
-          
+      <html
+        lang="pt-BR"
+        className={`dark ${jakarta.variable} ${jetbrainsMono.variable}`}
+        style={{ colorScheme: 'dark' }}
+      >
+        <body className="bg-[#060e0b] text-slate-200 min-h-screen flex flex-col font-sans selection:bg-emerald-500/30 selection:text-emerald-200">
+          <TimerProvider>
+            <Navbar />
+            <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-6 md:py-8">
+              {children}
+            </main>
+          </TimerProvider>
         </body>
       </html>
     </ClerkProvider>

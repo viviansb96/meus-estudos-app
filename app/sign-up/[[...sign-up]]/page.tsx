@@ -2,7 +2,7 @@ import { SignUp } from '@clerk/nextjs';
 
 export default function Page() {
   return (
-    <div className="flex items-center justify-center min-h-screen bg-gray-100">
+    <div className="flex flex-col items-center justify-center min-h-[78vh] py-8">
       <SignUp />
     </div>
   );

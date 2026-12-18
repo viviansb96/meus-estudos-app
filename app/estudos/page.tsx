@@ -1,19 +1,91 @@
 "use client";
 
-import { useState, useEffect } from 'react';
-import { BookOpen, Plus, Save, X, Edit2, Trash2, Loader2, ChevronDown, AlertTriangle } from 'lucide-react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  BookOpen,
+  Plus,
+  Save,
+  X,
+  Edit2,
+  Trash2,
+  Loader2,
+  ChevronDown,
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Award,
+  Wallet,
+  Layers,
+  Search,
+  Info,
+  Globe,
+  Lock,
+  HelpCircle,
+} from 'lucide-react';
+import { PROFESSIONAL_CATEGORIES } from '@/lib/categories';
 
+interface EstudoItem {
+  _id: string;
+  name: string;
+  categoryId?: { _id?: string; name?: string };
+  status?: string;
+  investment?: number;
+  manualHours?: number;
+  startDate?: string;
+  endDate?: string;
+  certificationDate?: string;
+  expirationDate?: string;
+}
+
+function FieldInfo({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <span
+      className="relative inline-flex items-center ml-1.5 align-middle"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+    >
+      <button
+        type="button"
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setOpen((v) => !v);
+        }}
+        aria-label="Informação sobre este campo"
+        className="w-4 h-4 rounded-full bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-500/35 text-emerald-300 inline-flex items-center justify-center transition-colors cursor-pointer"
+      >
+        <Info size={10} />
+      </button>
+      {open && (
+        <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 p-2.5 rounded-xl bg-[#07140f] border border-emerald-500/35 text-[11px] font-normal normal-case tracking-normal text-slate-200 leading-relaxed shadow-2xl z-50 pointer-events-none">
+          {text}
+        </span>
+      )}
+    </span>
+  );
+}
 
 export default function EstudosPage() {
   const [isFormOpen, setIsFormOpen] = useState(false);
-  const [estudos, setEstudos] = useState<any[]>([]);
+  const [showFormGuide, setShowFormGuide] = useState(false);
+  const [expandedCatInfo, setExpandedCatInfo] = useState<string | null>(null);
+
+  const [estudos, setEstudos] = useState<EstudoItem[]>([]);
   const [isLoadingData, setIsLoadingData] = useState(true);
+  const [statusFilter, setStatusFilter] = useState<string>('Todos');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Visibilidade do Perfil Público
+  const [isPublicProfile, setIsPublicProfile] = useState(false);
+  const [isUpdatingVisibility, setIsUpdatingVisibility] = useState(false);
 
   // Estados do Formulário Principal
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [categoryName, setCategoryName] = useState('');
-  const [isCategoryMenuOpen, setIsCategoryMenuOpen] = useState(false); // <--- ADICIONE ESTA LINHA
+  const [isCategoryMenuOpen, setIsCategoryMenuOpen] = useState(false);
   const [status, setStatus] = useState('Em Andamento');
   const [investment, setInvestment] = useState('');
   const [manualHours, setManualHours] = useState('');
@@ -23,189 +95,414 @@ export default function EstudosPage() {
   const [expirationDate, setExpirationDate] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
-  // Estado do Popup de Adicionar Horas
-  const [addHoursPopup, setAddHoursPopup] = useState<{ isOpen: boolean; estudo: any; hours: string }>({ isOpen: false, estudo: null, hours: '' });
+  // Modais & Toast
+  const [addHoursPopup, setAddHoursPopup] = useState<{ isOpen: boolean; estudo: EstudoItem | null; hours: string }>({
+    isOpen: false,
+    estudo: null,
+    hours: '',
+  });
+  const [deleteTarget, setDeleteTarget] = useState<EstudoItem | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
-  const fetchEstudos = async () => {
-    setIsLoadingData(true);
-    try {
-      const res = await fetch('/api/contents');
-      const data = await res.json();
-      if (data.contents) {
-        // Ordena os registros dando prioridade ao status
-        const sortedContents = data.contents.sort((a: any, b: any) => {
-          // Define os "pesos": Em Andamento (1) sobe, Concluída (3) desce.
-          const getPriority = (status: string) => {
-            if (status === 'Em Andamento') return 1;
-            if (status === 'Pausada') return 2;
-            if (status === 'Concluída') return 3;
-            return 4; // Prevenção para status vazios ou antigos
-          };
-          
-          return getPriority(a.status) - getPriority(b.status);
-        });
-        
-        setEstudos(sortedContents);
-      }
-    } catch (error) { console.error("Erro:", error); } 
-    finally { setIsLoadingData(false); }
+  const categoryMenuRef = useRef<HTMLDivElement>(null);
+
+  const showToast = (message: string, type: 'success' | 'error' = 'success') => {
+    setToast({ message, type });
+    setTimeout(() => {
+      setToast((curr) => (curr?.message === message ? null : curr));
+    }, 3500);
   };
 
-  useEffect(() => { fetchEstudos(); }, []);
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (categoryMenuRef.current && !categoryMenuRef.current.contains(e.target as Node)) {
+        setIsCategoryMenuOpen(false);
+        setExpandedCatInfo(null);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
-  const formatDate = (dateString: string) => {
-    if (!dateString) return '-';
+  const fetchEstudos = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setIsLoadingData(true);
+    try {
+      const [resContents, resProfile] = await Promise.all([
+        fetch('/api/contents'),
+        fetch('/api/public-profile'),
+      ]);
+
+      const data = await resContents.json();
+      if (Array.isArray(data.contents)) {
+        const getPriority = (st?: string) => {
+          if (st === 'Em Andamento') return 1;
+          if (st === 'Pausada') return 2;
+          if (st === 'Concluída') return 3;
+          return 4;
+        };
+        const sortedContents = [...data.contents].sort((a, b) => getPriority(a.status) - getPriority(b.status));
+        setEstudos(sortedContents);
+      }
+
+      if (resProfile.ok) {
+        const profData = await resProfile.json();
+        setIsPublicProfile(Boolean(profData.isPublic));
+      }
+    } catch (error) {
+      console.warn('Aviso ao carregar estudos:', error);
+    } finally {
+      setIsLoadingData(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void Promise.resolve().then(() => fetchEstudos(false));
+  }, [fetchEstudos]);
+
+  const toggleProfileVisibility = async () => {
+    if (isUpdatingVisibility) return;
+    setIsUpdatingVisibility(true);
+    const nextVal = !isPublicProfile;
+    try {
+      const res = await fetch('/api/public-profile', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isPublic: nextVal }),
+      });
+      if (res.ok) {
+        setIsPublicProfile(nextVal);
+        showToast(
+          nextVal
+            ? 'Perfil Público ativado! Apenas trilhas ativas, ofensiva e horas ficam visíveis.'
+            : 'Seu perfil voltou a ficar Privado.',
+          'success'
+        );
+      } else {
+        showToast('Não foi possível alterar a visibilidade do perfil.', 'error');
+      }
+    } catch {
+      showToast('Erro de conexão ao atualizar perfil.', 'error');
+    } finally {
+      setIsUpdatingVisibility(false);
+    }
+  };
+
+  const formatDate = (dateString?: string) => {
+    if (!dateString) return '—';
     return new Date(dateString).toLocaleDateString('pt-BR', { timeZone: 'UTC' });
   };
 
-  const getExpirationAlert = (dateString: string) => {
+  const formatHoursMinutes = (decimalHours = 0) => {
+    const totalMinutes = Math.round(decimalHours * 60);
+    const hrs = Math.floor(totalMinutes / 60);
+    const mins = totalMinutes % 60;
+    return `${hrs}h ${mins.toString().padStart(2, '0')}m`;
+  };
+
+  const getExpirationAlert = (dateString?: string) => {
     if (!dateString) return null;
-    
+
     const today = new Date();
     const expDate = new Date(dateString);
-    
-    // Calcula a diferença em dias
     const diffTime = expDate.getTime() - today.getTime();
     const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
 
     if (diffDays < 0) {
       return (
-        <span className="text-red-500 font-bold flex items-center gap-1 text-[11px] mt-1 bg-red-500/10 px-2 py-0.5 rounded border border-red-500/20 w-fit animate-pulse">
-          <AlertTriangle size={12} /> EXPIRADA
+        <span className="text-red-400 font-bold inline-flex items-center gap-1 text-[10px] mt-1.5 bg-red-500/10 px-2 py-0.5 rounded-md border border-red-500/25 w-fit animate-pulse">
+          <AlertTriangle size={11} /> EXPIRADA
         </span>
       );
-    } else if (diffDays <= 90) { // 90 dias = 3 meses de antecedência
+    } else if (diffDays <= 90) {
       return (
-        <span className="text-orange-500 font-bold flex items-center gap-1 text-[11px] mt-1 bg-orange-500/10 px-2 py-0.5 rounded border border-orange-500/20 w-fit">
-          <AlertTriangle size={12} /> EXPIRA EM BREVE
+        <span className="text-amber-400 font-bold inline-flex items-center gap-1 text-[10px] mt-1.5 bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/25 w-fit">
+          <AlertTriangle size={11} /> EXPIRA EM BREVE
         </span>
       );
     }
     return null;
   };
 
-  const handleEdit = (estudo: any) => {
-    setEditingId(estudo._id); setName(estudo.name); setCategoryName(estudo.categoryId?.name || '');
-    setStatus(estudo.status || 'Em Andamento'); setInvestment(estudo.investment || ''); setManualHours(estudo.manualHours || '');
-    setStartDate(estudo.startDate ? estudo.startDate.split('T')[0] : ''); setEndDate(estudo.endDate ? estudo.endDate.split('T')[0] : '');
-    setCertificationDate(estudo.certificationDate ? estudo.certificationDate.split('T')[0] : ''); setExpirationDate(estudo.expirationDate ? estudo.expirationDate.split('T')[0] : '');
+  const getStatusBadgeStyle = (st?: string) => {
+    if (st === 'Concluída') {
+      return 'text-sky-300 bg-sky-500/10 border-sky-500/25';
+    }
+    if (st === 'Pausada') {
+      return 'text-amber-300 bg-amber-500/10 border-amber-500/25';
+    }
+    return 'text-emerald-300 bg-emerald-500/10 border-emerald-500/25';
+  };
+
+  const handleEdit = (estudo: EstudoItem) => {
+    setEditingId(estudo._id);
+    setName(estudo.name);
+    setCategoryName(estudo.categoryId?.name || '');
+    setStatus(estudo.status || 'Em Andamento');
+    setInvestment(estudo.investment ? String(estudo.investment) : '');
+    setManualHours(estudo.manualHours ? String(Number(estudo.manualHours.toFixed(2))) : '');
+    setStartDate(estudo.startDate ? estudo.startDate.split('T')[0] : '');
+    setEndDate(estudo.endDate ? estudo.endDate.split('T')[0] : '');
+    setCertificationDate(estudo.certificationDate ? estudo.certificationDate.split('T')[0] : '');
+    setExpirationDate(estudo.expirationDate ? estudo.expirationDate.split('T')[0] : '');
     setIsFormOpen(true);
   };
 
   const resetForm = () => {
-    setEditingId(null); setName(''); setCategoryName(''); setStatus('Em Andamento'); setInvestment(''); setManualHours('');
-    setStartDate(''); setEndDate(''); setCertificationDate(''); setExpirationDate(''); setIsFormOpen(false);
-    setIsCategoryMenuOpen(false); // <--- ADICIONE ESTA LINHA DENTRO DO RESETFORM
+    setEditingId(null);
+    setName('');
+    setCategoryName('');
+    setStatus('Em Andamento');
+    setInvestment('');
+    setManualHours('');
+    setStartDate('');
+    setEndDate('');
+    setCertificationDate('');
+    setExpirationDate('');
+    setIsFormOpen(false);
+    setIsCategoryMenuOpen(false);
+    setExpandedCatInfo(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name) return alert("O nome é obrigatório.");
+    if (!name.trim()) {
+      showToast('O nome do estudo/trilha é obrigatório.', 'error');
+      return;
+    }
     setIsSaving(true);
 
     const bodyData = {
-      id: editingId, name, categoryName, status, investment, manualHours,
-      startDate, endDate, certificationDate, expirationDate
+      id: editingId,
+      name: name.trim(),
+      categoryName: categoryName || 'Estudo Livre & Geral',
+      status,
+      investment,
+      manualHours,
+      startDate,
+      endDate,
+      certificationDate,
+      expirationDate,
     };
 
     try {
       const res = await fetch('/api/contents', {
         method: editingId ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(bodyData)
+        body: JSON.stringify(bodyData),
       });
-      if (res.ok) { resetForm(); fetchEstudos(); } else { alert('Erro ao salvar.'); }
-    } catch (error) { console.error(error); } finally { setIsSaving(false); }
+      if (res.ok) {
+        showToast(editingId ? 'Registro atualizado com sucesso!' : 'Nova trilha cadastrada!', 'success');
+        resetForm();
+        fetchEstudos();
+      } else {
+        const errData = await res.json().catch(() => null);
+        showToast(errData?.error || 'Erro ao salvar registro.', 'error');
+      }
+    } catch (error) {
+      console.error(error);
+      showToast('Erro de conexão ao salvar.', 'error');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm("Tem certeza que deseja excluir este registro?")) return;
+  const confirmDelete = async () => {
+    if (!deleteTarget || isDeleting) return;
+    setIsDeleting(true);
     try {
-      const res = await fetch(`/api/contents?id=${id}`, { method: 'DELETE' });
-      if (res.ok) { fetchEstudos(); } else { alert('Erro ao excluir.'); }
-    } catch (error) { console.error(error); }
+      const res = await fetch(`/api/contents?id=${deleteTarget._id}`, { method: 'DELETE' });
+      if (res.ok) {
+        showToast('Registro excluído com sucesso.', 'success');
+        setDeleteTarget(null);
+        fetchEstudos();
+      } else {
+        const errData = await res.json().catch(() => null);
+        showToast(errData?.error || 'Erro ao excluir registro.', 'error');
+      }
+    } catch (error) {
+      console.error(error);
+      showToast('Erro de conexão ao excluir.', 'error');
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   const handleAddHoursSubmit = async () => {
     const hoursToAdd = Number(addHoursPopup.hours);
-    if (!addHoursPopup.estudo || hoursToAdd <= 0) return;
+    if (!addHoursPopup.estudo || !Number.isFinite(hoursToAdd) || hoursToAdd <= 0) {
+      showToast('Informe uma quantidade de horas válida.', 'error');
+      return;
+    }
 
     setIsSaving(true);
     const currentTotal = addHoursPopup.estudo.manualHours || 0;
     const newTotal = currentTotal + hoursToAdd;
 
-    const bodyData = {
-      id: addHoursPopup.estudo._id, name: addHoursPopup.estudo.name, categoryName: addHoursPopup.estudo.categoryId?.name || '',
-      status: addHoursPopup.estudo.status, investment: addHoursPopup.estudo.investment, manualHours: newTotal,
-      startDate: addHoursPopup.estudo.startDate, endDate: addHoursPopup.estudo.endDate, 
-      certificationDate: addHoursPopup.estudo.certificationDate, expirationDate: addHoursPopup.estudo.expirationDate
-    };
-
     try {
       const res = await fetch('/api/contents', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(bodyData)
+        body: JSON.stringify({
+          id: addHoursPopup.estudo._id,
+          manualHours: newTotal,
+        }),
       });
-      if (res.ok) { setAddHoursPopup({ isOpen: false, estudo: null, hours: '' }); fetchEstudos(); }
-    } catch (error) { console.error(error); } finally { setIsSaving(false); }
+      if (res.ok) {
+        showToast(`+${hoursToAdd}h adicionadas em "${addHoursPopup.estudo.name}"!`, 'success');
+        setAddHoursPopup({ isOpen: false, estudo: null, hours: '' });
+        fetchEstudos();
+      } else {
+        const errData = await res.json().catch(() => null);
+        showToast(errData?.error || 'Erro ao adicionar horas.', 'error');
+      }
+    } catch (error) {
+      console.error(error);
+      showToast('Erro de conexão.', 'error');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  // Função para atalho rápido no popup
   const addQuickHours = (amount: number) => {
-    setAddHoursPopup(prev => ({ ...prev, hours: String(Number(prev.hours || 0) + amount) }));
+    setAddHoursPopup((prev) => ({
+      ...prev,
+      hours: String(Number(((Number(prev.hours || 0) || 0) + amount).toFixed(2))),
+    }));
   };
+
+  const totalInProgress = estudos.filter((e) => (e.status || 'Em Andamento') === 'Em Andamento').length;
+  const totalCompleted = estudos.filter((e) => e.status === 'Concluída').length;
+  const totalHoursAll = estudos.reduce((acc, curr) => acc + (curr.manualHours || 0), 0);
+  const totalInvestment = estudos.reduce((acc, curr) => acc + (curr.investment || 0), 0);
+
+  const filteredEstudos = estudos.filter((item) => {
+    const matchesStatus = statusFilter === 'Todos' || (item.status || 'Em Andamento') === statusFilter;
+    const q = searchQuery.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      item.name.toLowerCase().includes(q) ||
+      (item.categoryId?.name || '').toLowerCase().includes(q);
+    return matchesStatus && matchesSearch;
+  });
+
+  const selectedCategoryMeta = PROFESSIONAL_CATEGORIES.find((c) => c.name === categoryName);
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
-      
-      {/* CABEÇALHO */}
-      <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold text-emerald-400">Estudos & Certificações</h1>
-        {!isFormOpen ? (
-          <button onClick={() => { resetForm(); setIsFormOpen(true); }} className="flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-[#0b1713] font-bold px-4 py-2 rounded-lg">
-            <Plus size={20} /> Novo Registro
-          </button>
-        ) : (
-          <button onClick={resetForm} className="flex items-center gap-2 bg-[#1b362c] text-slate-300 px-4 py-2 rounded-lg border border-[#2a5042]">
-            <X size={20} /> Cancelar
-          </button>
-        )}
-      </div>
+    <div className="max-w-7xl mx-auto space-y-6 animate-in fade-in duration-300">
+      {/* TOAST */}
+      {toast && (
+        <div
+          className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-[9999] px-5 py-3 rounded-2xl font-semibold text-sm shadow-2xl flex items-center gap-2.5 border backdrop-blur-xl animate-in slide-in-from-bottom-5 duration-300 ${
+            toast.type === 'error'
+              ? 'bg-red-950/90 text-red-200 border-red-500/40'
+              : 'bg-emerald-500 text-[#06110d] border-emerald-300/40'
+          }`}
+        >
+          {toast.type === 'error' ? <AlertTriangle size={18} className="text-red-400 shrink-0" /> : <CheckCircle2 size={18} className="shrink-0" />}
+          <span>{toast.message}</span>
+        </div>
+      )}
 
-      {/* NOVO POPUP DE ADICIONAR HORAS */}
+      {/* MODAL DE CONFIRMAÇÃO DE EXCLUSÃO */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-4 animate-in fade-in duration-200">
+          <div className="bg-[#0d1d17] border border-red-500/20 p-6 rounded-3xl w-full max-w-sm shadow-2xl relative overflow-hidden">
+            <div className="absolute inset-x-0 top-0 h-1 bg-red-500" />
+            <div className="flex items-center gap-3 mb-4">
+              <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-2xl text-red-400">
+                <Trash2 size={20} />
+              </div>
+              <div>
+                <h3 className="text-lg font-bold text-white">Excluir Registro?</h3>
+                <p className="text-xs text-slate-400 truncate max-w-[210px]">{deleteTarget.name}</p>
+              </div>
+            </div>
+            <p className="text-sm text-slate-300/90 mb-6 leading-relaxed">
+              Tem certeza que deseja remover este estudo permanentemente da sua lista?
+            </p>
+            <div className="flex justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2.5 rounded-xl text-sm font-medium text-slate-300 bg-[#08120e] border border-[#1b362c] hover:bg-[#132820] hover:text-white transition-all cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={confirmDelete}
+                disabled={isDeleting}
+                className="px-5 py-2.5 rounded-xl text-sm font-bold text-white bg-red-600 hover:bg-red-500 transition-all shadow-lg shadow-red-600/20 cursor-pointer"
+              >
+                {isDeleting ? 'Excluindo...' : 'Excluir'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* POPUP DE ADICIONAR HORAS */}
       {addHoursPopup.isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-          <div className="bg-[#11241d] border border-[#1b362c] p-6 rounded-2xl w-full max-w-[320px] shadow-2xl relative overflow-hidden animate-in zoom-in-95 duration-200">
-            {/* Linha decorativa no topo */}
-            <div className="absolute top-0 left-0 w-full h-1 bg-emerald-500"></div>
-            
-            <h3 className="text-xl font-bold text-white mb-1">Adicionar Horas</h3>
-            <p className="text-sm text-slate-400 mb-5">Em <strong className="text-emerald-400 block truncate">{addHoursPopup.estudo?.name}</strong></p>
-            
-            {/* Botões de Atalho Alinhados */}
-            <div className="grid grid-cols-3 gap-2 mb-5">
-               <button onClick={() => addQuickHours(1)} className="bg-[#0b1713] border border-[#1b362c] hover:border-emerald-500/50 text-emerald-400 py-2 rounded-xl text-sm font-bold transition-colors">+ 1h</button>
-               <button onClick={() => addQuickHours(2)} className="bg-[#0b1713] border border-[#1b362c] hover:border-emerald-500/50 text-emerald-400 py-2 rounded-xl text-sm font-bold transition-colors">+ 2h</button>
-               <button onClick={() => addQuickHours(5)} className="bg-[#0b1713] border border-[#1b362c] hover:border-emerald-500/50 text-emerald-400 py-2 rounded-xl text-sm font-bold transition-colors">+ 5h</button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-4 animate-in fade-in duration-200">
+          <div className="bg-[#0d1d17] border border-emerald-500/20 p-6 rounded-3xl w-full max-w-[340px] shadow-2xl relative overflow-hidden animate-in zoom-in-95 duration-200">
+            <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-emerald-400 to-teal-400" />
+
+            <div className="flex items-start justify-between gap-2 mb-1">
+              <h3 className="text-lg font-bold text-white">Adicionar Horas</h3>
+              <button
+                type="button"
+                onClick={() => setAddHoursPopup({ isOpen: false, estudo: null, hours: '' })}
+                className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p className="text-xs text-slate-400 mb-5">
+              Em <strong className="text-emerald-400 block truncate mt-0.5 text-sm">{addHoursPopup.estudo?.name}</strong>
+            </p>
+
+            <div className="grid grid-cols-4 gap-2 mb-4">
+              {[0.5, 1, 2, 5].map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  onClick={() => addQuickHours(amt)}
+                  className="bg-[#07110e] border border-[#193329] hover:border-emerald-500/50 hover:bg-emerald-500/10 text-emerald-300 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                >
+                  +{amt === 0.5 ? '30m' : `${amt}h`}
+                </button>
+              ))}
             </div>
 
-            {/* Input de horas corrigido com Flexbox para não cortar texto */}
-            <div className="flex items-center gap-3 mb-6 bg-[#0b1713] border border-[#1b362c] rounded-xl px-4 py-3 focus-within:border-emerald-500 transition-colors">
-               <input 
-                 type="number" 
-                 value={addHoursPopup.hours} 
-                 onChange={(e) => setAddHoursPopup({...addHoursPopup, hours: e.target.value})} 
-                 className="w-full bg-transparent text-white text-center text-3xl font-bold outline-none" 
-                 placeholder="0" 
-                 autoFocus
-               />
-               <span className="text-slate-500 font-bold text-xl">h</span>
+            <div className="flex items-center gap-3 mb-6 bg-[#07110e] border border-[#193329] rounded-2xl px-4 py-3 focus-within:border-emerald-500/60 transition-colors">
+              <input
+                type="number"
+                step="0.25"
+                min="0"
+                value={addHoursPopup.hours}
+                onChange={(e) => setAddHoursPopup({ ...addHoursPopup, hours: e.target.value })}
+                className="w-full bg-transparent text-white text-center text-3xl font-mono font-bold outline-none"
+                placeholder="0"
+                autoFocus
+              />
+              <span className="text-slate-500 font-bold text-lg">h</span>
             </div>
 
-            <div className="flex justify-between gap-3">
-              <button onClick={() => setAddHoursPopup({ isOpen: false, estudo: null, hours: '' })} className="flex-1 py-2.5 text-slate-400 hover:text-white hover:bg-[#1b362c] rounded-xl transition-colors font-medium text-sm">Cancelar</button>
-              <button onClick={handleAddHoursSubmit} disabled={isSaving} className="flex-1 bg-emerald-500 hover:bg-emerald-400 text-[#0b1713] font-bold py-2.5 rounded-xl transition-colors shadow-[0_0_15px_rgba(16,185,129,0.2)] text-sm">
+            <div className="flex justify-between gap-2.5">
+              <button
+                type="button"
+                onClick={() => setAddHoursPopup({ isOpen: false, estudo: null, hours: '' })}
+                className="flex-1 py-2.5 text-slate-400 hover:text-white hover:bg-white/5 rounded-xl transition-colors font-medium text-sm cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleAddHoursSubmit}
+                disabled={isSaving}
+                className="flex-1 bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-[#05110d] font-bold py-2.5 rounded-xl transition-all shadow-lg shadow-emerald-500/20 text-sm cursor-pointer"
+              >
                 {isSaving ? 'Salvando...' : 'Confirmar'}
               </button>
             </div>
@@ -213,151 +510,507 @@ export default function EstudosPage() {
         </div>
       )}
 
-      {/* ÁREA PRINCIPAL: Formulário ou Tabela */}
-      {isFormOpen ? (
-        <section className="bg-[#11241d] border border-[#1b362c] rounded-2xl p-6 shadow-lg max-w-4xl mx-auto">
-          <h2 className="text-xl font-semibold text-white mb-6 flex items-center gap-2"><BookOpen size={20} className="text-emerald-500" /> {editingId ? 'Editar Registro' : 'Novo Registro'}</h2>
-          <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1">
-              <label className="text-xs text-slate-400">Nome da Certificação/Estudo</label>
-              <input type="text" value={name} onChange={(e) => setName(e.target.value)} className="w-full bg-[#0b1713] border border-[#1b362c] rounded-lg px-4 py-2 text-slate-200 outline-none" required />
-            </div>
-            
-            {/* SELEÇÃO DE CATEGORIA ESTILO DROP-DOWN CUSTOMIZADO */}
-            <div className="space-y-1 relative">
-              <label className="text-xs text-slate-400">Categoria</label>
-              <button 
-                type="button"
-                onClick={() => setIsCategoryMenuOpen(!isCategoryMenuOpen)} 
-                className="flex items-center justify-between w-full bg-[#0b1713] border border-[#1b362c] px-4 py-2 rounded-lg text-slate-200 outline-none focus:border-emerald-500"
+      {/* CABEÇALHO + CONTROLE DE PERFIL PÚBLICO */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-[#0d1c16]/90 border border-[#193329] rounded-3xl px-6 py-5 shadow-lg">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+            Trilhas & <span className="text-emerald-400">Certificações</span>
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-400 mt-1">
+            Organize suas certificações, metas de conclusão de trilha, validades e investimentos.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Toggle de Perfil Público */}
+          <div className="flex items-center gap-2.5 bg-[#07110e] border border-[#193329] px-3.5 py-2 rounded-2xl">
+            <button
+              type="button"
+              onClick={toggleProfileVisibility}
+              disabled={isUpdatingVisibility}
+              className="flex items-center gap-2 text-xs font-semibold cursor-pointer"
+            >
+              {isPublicProfile ? (
+                <Globe size={15} className="text-emerald-400" />
+              ) : (
+                <Lock size={15} className="text-slate-400" />
+              )}
+              <span className={isPublicProfile ? 'text-emerald-300' : 'text-slate-300'}>
+                Perfil {isPublicProfile ? 'Público' : 'Privado'}
+              </span>
+              <span
+                className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center ${
+                  isPublicProfile ? 'bg-emerald-500 justify-end' : 'bg-slate-700 justify-start'
+                }`}
               >
-                <span className="text-sm text-slate-300">{categoryName || 'Selecione uma categoria...'}</span>
-                <ChevronDown size={16} className={`text-slate-400 transition-transform ${isCategoryMenuOpen ? 'rotate-180' : ''}`} />
+                <span className="w-4 h-4 rounded-full bg-white shadow-sm" />
+              </span>
+            </button>
+            <FieldInfo text="Quando Público, outros usuários no Ranking veem SOMENTE suas certificações ativas, ofensiva e horas de estudo (diária, semanal e mensal). Valores investidos, metas de datas e itens concluídos/pausados permanecem 100% privados." />
+          </div>
+
+          {!isFormOpen ? (
+            <button
+              type="button"
+              onClick={() => {
+                resetForm();
+                setIsFormOpen(true);
+              }}
+              className="inline-flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-[#05110d] font-bold text-sm px-5 py-2.5 rounded-2xl shadow-lg shadow-emerald-500/20 transition-all shrink-0 cursor-pointer"
+            >
+              <Plus size={18} /> Novo Registro
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={resetForm}
+              className="inline-flex items-center justify-center gap-2 bg-[#0a1813] hover:bg-[#132920] text-slate-300 font-semibold text-sm px-5 py-2.5 rounded-2xl border border-[#1d3a2f] transition-all shrink-0 cursor-pointer"
+            >
+              <X size={18} /> Fechar Formulário
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* CARDS DE RESUMO (KPIs) */}
+      {!isFormOpen && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="bg-[#0d1c16]/90 border border-[#193329] rounded-3xl p-4 sm:p-5 flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Em Andamento</p>
+              <p className="text-2xl font-bold text-white mt-1">{totalInProgress}</p>
+            </div>
+            <div className="w-10 h-10 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
+              <Layers size={20} />
+            </div>
+          </div>
+
+          <div className="bg-[#0d1c16]/90 border border-[#193329] rounded-3xl p-4 sm:p-5 flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Concluídas</p>
+              <p className="text-2xl font-bold text-white mt-1">{totalCompleted}</p>
+            </div>
+            <div className="w-10 h-10 rounded-2xl bg-sky-500/10 border border-sky-500/20 flex items-center justify-center text-sky-400">
+              <Award size={20} />
+            </div>
+          </div>
+
+          <div className="bg-[#0d1c16]/90 border border-[#193329] rounded-3xl p-4 sm:p-5 flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Carga nas Trilhas</p>
+              <p className="text-2xl font-bold text-white mt-1">{formatHoursMinutes(totalHoursAll)}</p>
+            </div>
+            <div className="w-10 h-10 rounded-2xl bg-teal-500/10 border border-teal-500/20 flex items-center justify-center text-teal-400">
+              <Clock size={20} />
+            </div>
+          </div>
+
+          <div className="bg-[#0d1c16]/90 border border-[#193329] rounded-3xl p-4 sm:p-5 flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Investimento Privado</p>
+              <p className="text-2xl font-bold text-white mt-1">
+                {totalInvestment > 0
+                  ? totalInvestment.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 })
+                  : 'R$ 0'}
+              </p>
+            </div>
+            <div className="w-10 h-10 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
+              <Wallet size={20} />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ÁREA PRINCIPAL: FORMULÁRIO COM GUIA DE INFORMAÇÕES OU TABELA */}
+      {isFormOpen ? (
+        <section className="bg-[#0d1c16]/95 border border-emerald-500/20 rounded-3xl p-6 sm:p-8 shadow-2xl max-w-4xl mx-auto relative">
+          <div className="absolute inset-x-0 top-0 h-1 rounded-t-3xl bg-gradient-to-r from-emerald-400 via-teal-400 to-emerald-500" />
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
+            <h2 className="text-xl font-bold text-white flex items-center gap-2.5">
+              <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-400">
+                <BookOpen size={18} />
+              </div>
+              {editingId ? 'Editar Trilha / Certificação' : 'Cadastrar Trilha / Certificação'}
+            </h2>
+
+            {/* Botão Geral de Info de Preenchimento */}
+            <button
+              type="button"
+              onClick={() => setShowFormGuide((v) => !v)}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all cursor-pointer self-start sm:self-auto ${
+                showFormGuide
+                  ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                  : 'bg-[#07110e] border-[#193329] text-slate-300 hover:border-emerald-500/35'
+              }`}
+            >
+              <HelpCircle size={15} className="text-emerald-400" />
+              {showFormGuide ? 'Ocultar guia dos campos' : 'Como preencher cada campo?'}
+            </button>
+          </div>
+
+          {showFormGuide && (
+            <div className="mb-6 p-4 rounded-2xl bg-emerald-500/[0.06] border border-emerald-500/25 text-xs text-slate-300 space-y-2 animate-in fade-in duration-200">
+              <p className="font-bold text-emerald-300 flex items-center gap-1.5">
+                <Info size={14} /> Dicas rápidas de preenchimento:
+              </p>
+              <ul className="list-disc pl-5 space-y-1 text-slate-300/90 leading-relaxed">
+                <li>
+                  <strong>Apenas o Nome é obrigatório.</strong> Você pode cadastrar tanto certificações oficiais quanto cursos, laboratórios ou idiomas.
+                </li>
+                <li>
+                  <strong>Estudo avulso sem certificação:</strong> se quiser apenas contabilizar horas soltas sem criar item aqui, você também pode usar a opção <em>Estudo Livre (Sem Certificação)</em> direto no Dashboard.
+                </li>
+                <li>
+                  <strong>Meta de Conclusão da Trilha:</strong> serve como seu objetivo pessoal para terminar o conteúdo (não bloqueia seus estudos caso passe da data).
+                </li>
+                <li>
+                  <strong>Privacidade garantida:</strong> valores investidos e datas de meta/validade nunca aparecem para outros usuários, mesmo se você ativar o Perfil Público.
+                </li>
+              </ul>
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center">
+                Nome da Certificação ou Trilha *
+                <FieldInfo text="Título do exame, curso, idioma ou trilha de estudo (ex: Zscaler ZTDE, CompTIA Security+, Inglês Técnico)." />
+              </label>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Ex: CompTIA Security+, Zscaler ZTDE..."
+                className="w-full bg-[#07110e] border border-[#193329] focus:border-emerald-500/60 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-600 outline-none transition-colors"
+                required
+              />
+            </div>
+
+            {/* CATEGORIA COM ÍCONE DE INFO EM CADA OPÇÃO */}
+            <div ref={categoryMenuRef} className="space-y-1.5 relative">
+              <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center">
+                Categoria
+                <FieldInfo text="Classifica a modalidade do estudo. Abra a lista e clique no ícone (i) de cada categoria para ver exemplos." />
+              </label>
+              <button
+                type="button"
+                onClick={() => setIsCategoryMenuOpen(!isCategoryMenuOpen)}
+                className="flex items-center justify-between w-full bg-[#07110e] border border-[#193329] hover:border-emerald-500/40 px-4 py-2.5 rounded-xl text-left outline-none transition-colors cursor-pointer"
+              >
+                <span className={`text-sm truncate pr-2 ${categoryName ? 'text-slate-100' : 'text-slate-500'}`}>
+                  {categoryName || 'Selecione uma categoria...'}
+                </span>
+                <ChevronDown
+                  size={16}
+                  className={`text-slate-400 shrink-0 transition-transform ${isCategoryMenuOpen ? 'rotate-180' : ''}`}
+                />
               </button>
 
+              {selectedCategoryMeta && !isCategoryMenuOpen && (
+                <p className="text-[11px] text-slate-400 leading-snug pt-0.5">
+                  {selectedCategoryMeta.description}
+                </p>
+              )}
+
               {isCategoryMenuOpen && (
-                <div className="absolute left-0 right-0 top-full mt-1 bg-[#0b1713] border border-[#1b362c] rounded-lg shadow-2xl overflow-hidden z-30 max-h-48 overflow-y-auto">
-                  {['Certificação de Ferramenta', 'Certificação Geral', 'Tecnologia da Informação', 'Linguagem', 'Outros'].map((cat) => (
-                    <button 
-                      key={cat} 
-                      type="button" 
-                      onClick={() => { setCategoryName(cat); setIsCategoryMenuOpen(false); }} 
-                      className="w-full px-4 py-2.5 text-sm text-left hover:bg-[#162c23] border-b border-[#1b362c]/30 text-slate-300 transition-colors last:border-b-0"
-                    >
-                      {cat}
-                    </button>
-                  ))}
+                <div className="absolute left-0 right-0 top-full mt-1.5 bg-[#08130f] border border-emerald-500/30 rounded-2xl shadow-2xl overflow-hidden z-40 max-h-80 overflow-y-auto">
+                  {PROFESSIONAL_CATEGORIES.map((cat) => {
+                    const isInfoOpen = expandedCatInfo === cat.name;
+                    return (
+                      <div key={cat.name} className="border-b border-[#142921] last:border-b-0">
+                        <div className="flex items-center justify-between hover:bg-emerald-500/10 transition-colors">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCategoryName(cat.name);
+                              setIsCategoryMenuOpen(false);
+                              setExpandedCatInfo(null);
+                            }}
+                            className="flex-1 px-4 py-3 text-sm text-left text-slate-200 font-medium cursor-pointer"
+                          >
+                            {cat.name}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setExpandedCatInfo(isInfoOpen ? null : cat.name);
+                            }}
+                            title="Para que serve esta categoria?"
+                            className={`mr-3 w-6 h-6 rounded-full border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                              isInfoOpen
+                                ? 'bg-emerald-500 text-[#05110d] border-emerald-400'
+                                : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25'
+                            }`}
+                          >
+                            <Info size={12} />
+                          </button>
+                        </div>
+
+                        {isInfoOpen && (
+                          <div className="px-4 pb-3 pt-1 bg-[#060f0c] text-[11px] text-slate-300 space-y-1">
+                            <p>{cat.description}</p>
+                            <p className="text-emerald-400/90 font-medium">{cat.examples}</p>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
 
-            <div className="space-y-1">
-              <label className="text-xs text-slate-400">Status</label>
-              <select value={status} onChange={(e) => setStatus(e.target.value)} className="w-full bg-[#0b1713] border border-[#1b362c] rounded-lg px-4 py-2 text-slate-200 outline-none">
-                <option value="Em Andamento">Em Andamento</option><option value="Concluída">Concluída</option><option value="Pausada">Pausada</option>
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center">
+                Status
+                <FieldInfo text="'Em Andamento' disponibiliza esta trilha no cronômetro do Dashboard (e no Perfil Público, se ativo). 'Pausada' congela temporariamente e 'Concluída' marca como finalizada." />
+              </label>
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value)}
+                className="w-full bg-[#07110e] border border-[#193329] focus:border-emerald-500/60 rounded-xl px-4 py-2.5 text-sm text-slate-100 outline-none transition-colors"
+              >
+                <option value="Em Andamento">Em Andamento</option>
+                <option value="Concluída">Concluída</option>
+                <option value="Pausada">Pausada</option>
               </select>
             </div>
-            <div className="space-y-1">
-              <label className="text-xs text-slate-400">Horas Iniciais Totais (Manual)</label>
-              <input type="number" value={manualHours} onChange={(e) => setManualHours(e.target.value)} className="w-full bg-[#0b1713] border border-[#1b362c] rounded-lg px-4 py-2 text-slate-200 outline-none" placeholder="Horas" />
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center">
+                Horas Acumuladas na Trilha
+                <FieldInfo text="Total de horas já dedicadas a esta trilha. As sessões salvas pelo cronômetro ou registro manual vinculado somam aqui automaticamente." />
+              </label>
+              <input
+                type="number"
+                step="0.25"
+                min="0"
+                value={manualHours}
+                onChange={(e) => setManualHours(e.target.value)}
+                className="w-full bg-[#07110e] border border-[#193329] focus:border-emerald-500/60 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-600 outline-none transition-colors"
+                placeholder="Ex: 12.5"
+              />
             </div>
-            <div className="space-y-1">
-              <label className="text-xs text-slate-400">Data de Início</label>
-              <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-full bg-[#0b1713] border border-[#1b362c] rounded-lg px-4 py-2 text-slate-400" />
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center">
+                Data de Início
+                <FieldInfo text="Data em que você começou a estudar para esta trilha ou certificação." />
+              </label>
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="w-full bg-[#07110e] border border-[#193329] focus:border-emerald-500/60 rounded-xl px-4 py-2.5 text-sm text-slate-200 outline-none [&::-webkit-calendar-picker-indicator]:filter [&::-webkit-calendar-picker-indicator]:invert-[0.8]"
+              />
             </div>
-            <div className="space-y-1">
-              <label className="text-xs text-slate-400">Data Final (Estudos)</label>
-              <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="w-full bg-[#0b1713] border border-[#1b362c] rounded-lg px-4 py-2 text-slate-400" />
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center">
+                Meta de Conclusão da Trilha
+                <FieldInfo text="Sua meta pessoal para finalizar o estudo desta trilha ou realizar a prova. Você pode reajustar essa meta a qualquer momento aqui ou no Dashboard." />
+              </label>
+              <input
+                type="date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="w-full bg-[#07110e] border border-[#193329] focus:border-emerald-500/60 rounded-xl px-4 py-2.5 text-sm text-slate-200 outline-none [&::-webkit-calendar-picker-indicator]:filter [&::-webkit-calendar-picker-indicator]:invert-[0.8]"
+              />
             </div>
-            <div className="space-y-1">
-              <label className="text-xs text-slate-400">Data da Certificação</label>
-              <input type="date" value={certificationDate} onChange={(e) => setCertificationDate(e.target.value)} className="w-full bg-[#0b1713] border border-[#1b362c] rounded-lg px-4 py-2 text-slate-400" />
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center">
+                Data da Certificação (Aprovação)
+                <FieldInfo text="Opcional. Preencha quando conquistar a aprovação na prova oficial ou emitir o certificado final." />
+              </label>
+              <input
+                type="date"
+                value={certificationDate}
+                onChange={(e) => setCertificationDate(e.target.value)}
+                className="w-full bg-[#07110e] border border-[#193329] focus:border-emerald-500/60 rounded-xl px-4 py-2.5 text-sm text-slate-200 outline-none [&::-webkit-calendar-picker-indicator]:filter [&::-webkit-calendar-picker-indicator]:invert-[0.8]"
+              />
             </div>
-            <div className="space-y-1">
-              <label className="text-xs text-slate-400">Data de Expiração</label>
-              <input type="date" value={expirationDate} onChange={(e) => setExpirationDate(e.target.value)} className="w-full bg-[#0b1713] border border-[#1b362c] rounded-lg px-4 py-2 text-slate-400" />
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center">
+                Validade / Data de Expiração
+                <FieldInfo text="Opcional. Informe quando a certificação expira para receber um alerta automático de renovação com 90 dias de antecedência." />
+              </label>
+              <input
+                type="date"
+                value={expirationDate}
+                onChange={(e) => setExpirationDate(e.target.value)}
+                className="w-full bg-[#07110e] border border-[#193329] focus:border-emerald-500/60 rounded-xl px-4 py-2.5 text-sm text-slate-200 outline-none [&::-webkit-calendar-picker-indicator]:filter [&::-webkit-calendar-picker-indicator]:invert-[0.8]"
+              />
             </div>
-            <div className="space-y-1 md:col-span-2">
-              <label className="text-xs text-slate-400">Investimento Total (R$)</label>
-              <input type="number" value={investment} onChange={(e) => setInvestment(e.target.value)} className="w-full md:w-1/2 bg-[#0b1713] border border-[#1b362c] rounded-lg px-4 py-2 text-slate-200 outline-none" placeholder="R$" />
+
+            <div className="space-y-1.5 md:col-span-2">
+              <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center">
+                Investimento Total (R$) — Privado
+                <FieldInfo text="Custo total com prova (voucher), cursos ou laboratórios. Este dado é estritamente privado e jamais aparece no seu Perfil Público." />
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={investment}
+                onChange={(e) => setInvestment(e.target.value)}
+                className="w-full md:w-1/2 bg-[#07110e] border border-[#193329] focus:border-emerald-500/60 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-600 outline-none transition-colors"
+                placeholder="Ex: 850.00"
+              />
             </div>
-            <div className="md:col-span-2 flex justify-end mt-4">
-              <button type="submit" disabled={isSaving} className="flex items-center gap-2 bg-[#1b362c] hover:bg-[#234539] text-emerald-400 font-medium px-6 py-2 rounded-lg transition-all border border-[#2a5042]">
-                <Save size={18} /> {isSaving ? 'Salvando...' : 'Salvar Registro'}
+
+            <div className="md:col-span-2 flex justify-end gap-3 pt-3 border-t border-[#162d24]">
+              <button
+                type="button"
+                onClick={resetForm}
+                className="px-5 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={isSaving}
+                className="flex items-center gap-2 bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-[#05110d] font-bold text-sm px-6 py-2.5 rounded-xl shadow-lg shadow-emerald-500/20 transition-all cursor-pointer"
+              >
+                <Save size={17} /> {isSaving ? 'Salvando...' : 'Salvar Registro'}
               </button>
             </div>
           </form>
         </section>
       ) : (
-        <section className="bg-[#11241d] border border-[#1b362c] rounded-2xl shadow-lg overflow-hidden">
+        <section className="bg-[#0d1c16]/90 border border-[#193329] rounded-3xl shadow-xl overflow-hidden">
+          {/* BARRA DE FILTROS & BUSCA */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 sm:px-6 border-b border-[#162d24] bg-[#091510]/60">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {['Todos', 'Em Andamento', 'Pausada', 'Concluída'].map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setStatusFilter(tab)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                    statusFilter === tab
+                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                      : 'text-slate-400 hover:text-slate-200 border border-transparent hover:bg-white/[0.03]'
+                  }`}
+                >
+                  {tab}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative w-full sm:w-64">
+              <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar trilha ou categoria..."
+                className="w-full bg-[#07110e] border border-[#193329] focus:border-emerald-500/50 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-200 placeholder:text-slate-600 outline-none transition-colors"
+              />
+            </div>
+          </div>
+
           {isLoadingData ? (
-            <div className="flex justify-center py-12"><Loader2 className="animate-spin text-emerald-500" size={32} /></div>
-          ) : estudos.length === 0 ? (
-            <div className="text-center py-12 text-slate-500">Nenhum estudo cadastrado. Clique em "Novo Registro".</div>
+            <div className="flex flex-col items-center justify-center py-16 gap-3">
+              <Loader2 className="animate-spin text-emerald-400" size={32} />
+              <p className="text-xs text-slate-500">Carregando suas trilhas...</p>
+            </div>
+          ) : filteredEstudos.length === 0 ? (
+            <div className="text-center py-16 px-4">
+              <p className="text-slate-400 text-sm font-medium">
+                {estudos.length === 0
+                  ? 'Nenhuma trilha cadastrada ainda. Clique em "Novo Registro" para começar.'
+                  : 'Nenhum registro encontrado para este filtro.'}
+              </p>
+            </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm text-slate-300">
-                <thead className="bg-[#0b1713] border-b border-[#1b362c] text-xs uppercase text-slate-500 font-semibold tracking-wider">
+                <thead className="bg-[#08120e] border-b border-[#162d24] text-[11px] uppercase text-slate-500 font-bold tracking-wider">
                   <tr>
-                    <th className="px-6 py-4">Nome & Categoria</th>
+                    <th className="px-6 py-4">Trilha & Categoria</th>
                     <th className="px-6 py-4">Status</th>
-                    <th className="px-6 py-4">Início - Fim</th>
-                    <th className="px-6 py-4">Certificação / Expira</th>
-                    <th className="px-6 py-4 text-center">Gasto</th>
+                    <th className="px-6 py-4">Início & Meta</th>
+                    <th className="px-6 py-4">Certificação / Validade</th>
+                    <th className="px-6 py-4 text-center">Investimento</th>
                     <th className="px-6 py-4 text-center">Horas</th>
-                    {/* ALINHAMENTO CORRIGIDO AQUI */}
                     <th className="px-6 py-4 text-center">Ações</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#1b362c]">
-                  {estudos.map((estudo) => (
-                    <tr key={estudo._id} className="hover:bg-[#162c23] transition-colors">
+                <tbody className="divide-y divide-[#152b22]">
+                  {filteredEstudos.map((estudo) => (
+                    <tr key={estudo._id} className="hover:bg-emerald-500/[0.03] transition-colors">
                       <td className="px-6 py-4">
-                        <p className="font-bold text-slate-200 text-base">{estudo.name}</p>
-                        <p className="text-xs text-emerald-500/80 mt-0.5">{estudo.categoryId?.name || '-'}</p>
+                        <p className="font-bold text-slate-100 text-base">{estudo.name}</p>
+                        <p className="text-xs text-emerald-400/80 mt-0.5">{estudo.categoryId?.name || '—'}</p>
                       </td>
-                      <td className="px-6 py-4">
-                        <span className={`px-2.5 py-1 rounded-md text-[10px] font-bold uppercase ${estudo.status === 'Concluída' ? 'text-blue-400 bg-blue-400/10' : 'text-emerald-400 bg-emerald-400/10'}`}>
-                          {estudo.status || 'Em andamento'}
+                      <td className="px-6 py-4 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider border ${getStatusBadgeStyle(
+                            estudo.status
+                          )}`}
+                        >
+                          {estudo.status || 'Em Andamento'}
                         </span>
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="text-slate-400"><span className="text-slate-500 text-xs">Início: </span>{formatDate(estudo.startDate)}</div>
-                        <div className="text-slate-400 mt-1"><span className="text-slate-500 text-xs">Fim: </span>{formatDate(estudo.endDate)}</div>
+                      <td className="px-6 py-4 whitespace-nowrap text-xs">
+                        <div className="text-slate-300">
+                          <span className="text-slate-500">Início: </span>
+                          {formatDate(estudo.startDate)}
+                        </div>
+                        <div className="text-slate-300 mt-1">
+                          <span className="text-slate-500">Meta: </span>
+                          {formatDate(estudo.endDate)}
+                        </div>
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="text-slate-400"><span className="text-slate-500 text-xs">Cert.: </span>{formatDate(estudo.certificationDate)}</div>
-                        <div className="text-slate-400 mt-1"><span className="text-slate-500 text-xs">Exp.: </span>{formatDate(estudo.expirationDate)}</div>
-                        {/* Renderiza o alerta visual de vencimento embaixo da data */}
+                      <td className="px-6 py-4 whitespace-nowrap text-xs">
+                        <div className="text-slate-300">
+                          <span className="text-slate-500">Cert.: </span>
+                          {formatDate(estudo.certificationDate)}
+                        </div>
+                        <div className="text-slate-300 mt-1">
+                          <span className="text-slate-500">Exp.: </span>
+                          {formatDate(estudo.expirationDate)}
+                        </div>
                         {getExpirationAlert(estudo.expirationDate)}
                       </td>
-                      <td className="px-6 py-4 text-center font-medium">
-                        {estudo.investment ? `R$ ${estudo.investment}` : '-'}
+                      <td className="px-6 py-4 text-center font-medium whitespace-nowrap">
+                        {estudo.investment
+                          ? Number(estudo.investment).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+                          : '—'}
                       </td>
                       <td className="px-6 py-4 text-center whitespace-nowrap">
-                        {(() => {
-                          const totalHoursDecimal = estudo.manualHours || 0;
-                          const hrs = Math.floor(totalHoursDecimal);
-                          const mins = Math.round((totalHoursDecimal - hrs) * 60);
-                          
-                          return (
-                            <span className="bg-[#0b1713] px-3 py-1.5 rounded-lg border border-[#1b362c] text-emerald-400 font-bold text-sm inline-flex items-center gap-1">
-                              {hrs}h {mins > 0 ? `${mins}m` : '00m'}
-                            </span>
-                          );
-                        })()}
+                        <span className="bg-[#07110e] px-3 py-1.5 rounded-xl border border-[#193329] text-emerald-300 font-mono font-bold text-xs inline-flex items-center gap-1">
+                          {formatHoursMinutes(estudo.manualHours || 0)}
+                        </span>
                       </td>
                       <td className="px-6 py-4">
-                        {/* ALINHAMENTO CORRIGIDO AQUI (justify-center) */}
                         <div className="flex items-center justify-center gap-2">
-                          <button onClick={() => setAddHoursPopup({ isOpen: true, estudo, hours: '' })} className="bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500 hover:text-[#0b1713] p-2 rounded-lg transition-colors" title="Adicionar Horas">
-                            <Plus size={16} />
+                          <button
+                            type="button"
+                            onClick={() => setAddHoursPopup({ isOpen: true, estudo, hours: '' })}
+                            className="bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500 hover:text-[#06110d] p-2 rounded-xl border border-emerald-500/25 transition-all cursor-pointer"
+                            title="Adicionar Horas"
+                          >
+                            <Plus size={15} />
                           </button>
-                          <button onClick={() => handleEdit(estudo)} className="text-slate-400 hover:text-emerald-400 bg-[#0b1713] p-2 rounded-lg border border-[#1b362c] transition-colors" title="Editar">
-                            <Edit2 size={16} />
+                          <button
+                            type="button"
+                            onClick={() => handleEdit(estudo)}
+                            className="text-slate-400 hover:text-emerald-300 bg-[#07110e] hover:border-emerald-500/35 p-2 rounded-xl border border-[#193329] transition-all cursor-pointer"
+                            title="Editar"
+                          >
+                            <Edit2 size={15} />
                           </button>
-                          <button onClick={() => handleDelete(estudo._id)} className="text-slate-400 hover:text-red-400 bg-[#0b1713] p-2 rounded-lg border border-[#1b362c] transition-colors" title="Excluir">
-                            <Trash2 size={16} />
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(estudo)}
+                            className="text-slate-400 hover:text-red-400 bg-[#07110e] hover:border-red-500/35 p-2 rounded-xl border border-[#193329] transition-all cursor-pointer"
+                            title="Excluir"
+                          >
+                            <Trash2 size={15} />
                           </button>
                         </div>
                       </td>
