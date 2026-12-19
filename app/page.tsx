@@ -27,7 +27,6 @@ import {
   Bell,
   Hand,
   Check,
-  Info,
   Compass,
 } from 'lucide-react';
 import {
@@ -45,6 +44,7 @@ import { Line } from 'react-chartjs-2';
 import { useTimer } from './context/TimerContext';
 import { GENERIC_STUDY_TASK_NAME } from '@/lib/categories';
 import WhatsNewFeatureList from './components/WhatsNewFeatureList';
+import DateInputBR, { formatISOToBR } from './components/DateInputBR';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Filler);
 
@@ -266,12 +266,11 @@ export default function Home() {
     return week;
   };
 
+  const formatDateObjBR = (d: Date) =>
+    `${d.getDate().toString().padStart(2, '0')}/${(d.getMonth() + 1).toString().padStart(2, '0')}/${d.getFullYear()}`;
+
   const weekDays = getWeekDays(weekOffset);
-  const weekLabel = `${weekDays[0].getDate().toString().padStart(2, '0')}/${(weekDays[0].getMonth() + 1)
-    .toString()
-    .padStart(2, '0')} — ${weekDays[6].getDate().toString().padStart(2, '0')}/${(weekDays[6].getMonth() + 1)
-    .toString()
-    .padStart(2, '0')}`;
+  const weekLabel = `${formatDateObjBR(weekDays[0])} — ${formatDateObjBR(weekDays[6])}`;
 
   // --- CÁLCULO DE MÉTRICAS REAIS ---
   const getLocalDateStr = (d: Date | string) => new Date(d).toLocaleDateString('en-CA');
@@ -867,17 +866,16 @@ export default function Home() {
                   </div>
                 </div>
 
-                {/* Data da Sessão */}
+                {/* Data da Sessão em dd/mm/yyyy sem travas */}
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                     Data do Estudo
                   </label>
-                  <input
-                    type="date"
-                    max={todayStr}
+                  <DateInputBR
                     value={manualDate}
-                    onChange={(e) => setManualDate(e.target.value)}
-                    className="w-full bg-[#07120e] border border-[#1b362c] focus:border-emerald-500/60 rounded-xl px-3.5 py-2.5 text-sm text-slate-200 outline-none transition-colors [&::-webkit-calendar-picker-indicator]:filter [&::-webkit-calendar-picker-indicator]:invert-[0.8]"
+                    onChange={(iso) => setManualDate(iso || todayStr)}
+                    max={todayStr}
+                    required
                   />
                 </div>
 
@@ -1210,7 +1208,7 @@ export default function Home() {
                 </div>
                 <div>
                   <h3 className="text-lg font-bold text-white">Trilhas & Certificações Ativas</h3>
-                  <p className="text-xs text-slate-400">Defina sua meta de conclusão para cada trilha em andamento</p>
+                  <p className="text-xs text-slate-400">Acompanhe o foco e a meta de conclusão definida em Estudos</p>
                 </div>
               </div>
               <span className="text-xs font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1 rounded-full">
@@ -1255,38 +1253,18 @@ export default function Home() {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2.5">
-                        {/* Meta para finalizar a trilha */}
+                        {/* Meta aparente somente leitura (dd/mm/yyyy) — editável apenas na página Estudos */}
                         <div
-                          className="flex items-center gap-2 bg-[#0d1c16] px-3 py-2 rounded-xl border border-[#193329] hover:border-emerald-500/40 transition-colors"
-                          title="Meta pessoal estimada para finalizar esta trilha de estudos"
+                          className="flex items-center gap-2 bg-[#0d1c16] px-3 py-2 rounded-xl border border-[#193329]"
+                          title="Meta de conclusão da trilha (para alterar, edite na aba Estudos)"
                         >
-                          <Target size={14} className="text-emerald-400" />
-                          <span className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider flex items-center gap-1">
+                          <Target size={14} className="text-emerald-400 shrink-0" />
+                          <span className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider">
                             Meta:
-                            <Info size={11} className="text-slate-500" />
                           </span>
-                          <input
-                            type="date"
-                            value={cert.endDate ? new Date(cert.endDate).toISOString().split('T')[0] : ''}
-                            onChange={async (e) => {
-                              try {
-                                const res = await fetch('/api/contents', {
-                                  method: 'PUT',
-                                  headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({ id: cert._id, endDate: e.target.value }),
-                                });
-                                if (res.ok) {
-                                  showNotificationToast('Meta de conclusão da trilha atualizada!', 'success');
-                                  fetchDashboardData();
-                                } else {
-                                  showNotificationToast('Erro ao atualizar meta.', 'error');
-                                }
-                              } catch (err) {
-                                console.error(err);
-                              }
-                            }}
-                            className="bg-transparent text-xs font-medium text-slate-200 outline-none cursor-pointer [&::-webkit-calendar-picker-indicator]:filter [&::-webkit-calendar-picker-indicator]:invert-[0.8]"
-                          />
+                          <span className="text-xs font-mono font-semibold text-slate-200">
+                            {cert.endDate ? formatISOToBR(new Date(cert.endDate).toISOString()) : 'Sem data'}
+                          </span>
                         </div>
 
                         <button

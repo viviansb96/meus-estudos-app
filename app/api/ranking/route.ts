@@ -5,10 +5,10 @@ import StudySession from '@/models/StudySession';
 import UserProfile from '@/models/UserProfile';
 import { isLocalMockEnabled, getAllMockSessionsAndPeers } from '@/lib/localMockStore';
 
-function formatDayMonth(d: Date): string {
+function formatDateBR(d: Date): string {
   const dateStr = d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
-  const [, month, day] = dateStr.split('-');
-  return `${day}/${month}`;
+  const [year, month, day] = dateStr.split('-');
+  return `${day}/${month}/${year}`;
 }
 
 export async function GET() {
@@ -39,7 +39,7 @@ export async function GET() {
 
     const startDate = new Date(`${mondayStr}T00:00:00-03:00`);
     const endDate = new Date(`${sundayStr}T23:59:59.999-03:00`);
-    const label = `Semana de ${formatDayMonth(mondayAnchor)} a ${formatDayMonth(sundayAnchor)}`;
+    const label = `${formatDateBR(mondayAnchor)} a ${formatDateBR(sundayAnchor)}`;
 
     const diffTime = endDate.getTime() - now.getTime();
     const daysLeft = Math.max(0, Math.ceil(diffTime / (1000 * 60 * 60 * 24)));
@@ -55,7 +55,7 @@ export async function GET() {
 
     const lastStartDate = new Date(`${prevMondayStr}T00:00:00-03:00`);
     const lastEndDate = new Date(`${prevSundayStr}T23:59:59.999-03:00`);
-    const lastLabel = `Semana de ${formatDayMonth(prevMondayAnchor)} a ${formatDayMonth(prevSundayAnchor)}`;
+    const lastLabel = `${formatDateBR(prevMondayAnchor)} a ${formatDateBR(prevSundayAnchor)}`;
 
     // 3. LIMITE DO DIA DE HOJE NO FUSO DO BRASIL (GMT-3)
     const startOfToday = new Date(`${dateInBrazil}T00:00:00-03:00`);
@@ -222,8 +222,11 @@ export async function GET() {
     const userDates = new Map<string, Set<string>>();
 
     allSessions.forEach((session) => {
+      if (!session?.createdAt) return;
+      const created = new Date(session.createdAt);
+      if (Number.isNaN(created.getTime())) return;
       const uId = session.userId.toString();
-      const dateStr = new Date(session.createdAt).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+      const dateStr = created.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
       if (!userDates.has(uId)) userDates.set(uId, new Set());
       userDates.get(uId)?.add(dateStr);
     });

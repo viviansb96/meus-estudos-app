@@ -26,6 +26,7 @@ import {
   Eye,
 } from 'lucide-react';
 import { PROFESSIONAL_CATEGORIES } from '@/lib/categories';
+import DateInputBR, { formatISOToBR } from '../components/DateInputBR';
 
 interface EstudoItem {
   _id: string;
@@ -39,6 +40,46 @@ interface EstudoItem {
   certificationDate?: string;
   expirationDate?: string;
   isPrivateOnProfile?: boolean;
+}
+
+// Formata número para notação monetária brasileira sem prefixo (ex: 1650.5 -> "1.650,50")
+function numberToBRLInput(val?: number): string {
+  if (!val || !Number.isFinite(val) || val <= 0) return '';
+  return val.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+// Converte string em notação brasileira (ex: "1.650,50" ou "850,00" ou "850") para Number
+function parseBRLInputToNumber(raw: string): number {
+  const cleaned = raw.replace(/[^\d.,]/g, '').trim();
+  if (!cleaned) return 0;
+
+  if (cleaned.includes(',')) {
+    // Notação brasileira com vírgula decimal: remove pontos de milhar e troca vírgula por ponto
+    const normalized = cleaned.replace(/\./g, '').replace(',', '.');
+    const parsed = parseFloat(normalized);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+  }
+
+  // Sem vírgula: verifica se os pontos são separadores de milhar (ex: "1.500")
+  if (/^\d{1,3}(\.\d{3})+$/.test(cleaned)) {
+    const parsed = parseFloat(cleaned.replace(/\./g, ''));
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+  }
+
+  const parsed = parseFloat(cleaned);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+}
+
+function sanitizeBRLTyping(raw: string): string {
+  // Permite apenas dígitos, ponto e uma única vírgula com até 2 casas decimais
+  const onlyAllowed = raw.replace(/[^\d.,]/g, '');
+  const commaParts = onlyAllowed.split(',');
+  if (commaParts.length <= 1) {
+    return onlyAllowed;
+  }
+  const integerPart = commaParts[0];
+  const decimalPart = commaParts.slice(1).join('').replace(/\./g, '').slice(0, 2);
+  return `${integerPart},${decimalPart}`;
 }
 
 function FieldInfo({ text }: { text: string }) {
@@ -94,19 +135,26 @@ export default function EstudosPage() {
   const [isCategoryMenuOpen, setIsCategoryMenuOpen] = useState(false);
   const [status, setStatus] = useState('Em Andamento');
   const [isPrivateOnProfile, setIsPrivateOnProfile] = useState(false);
-  const [investment, setInvestment] = useState('');
-  const [manualHours, setManualHours] = useState('');
+  const [investmentText, setInvestmentText] = useState(''); // Em notação brasileira (ex: "1.650,00")
+  const [formHours, setFormHours] = useState('');           // Horas inteiras
+  const [formMinutes, setFormMinutes] = useState('');       // Minutos inteiros (0 a 59)
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [certificationDate, setCertificationDate] = useState('');
   const [expirationDate, setExpirationDate] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
-  // Modais & Toast
-  const [addHoursPopup, setAddHoursPopup] = useState<{ isOpen: boolean; estudo: EstudoItem | null; hours: string }>({
+  // Modal de Adicionar Horas Rápido (Horas + Minutos intuitivos)
+  const [addHoursPopup, setAddHoursPopup] = useState<{
+    isOpen: boolean;
+    estudo: EstudoItem | null;
+    hours: string;
+    minutes: string;
+  }>({
     isOpen: false,
     estudo: null,
     hours: '',
+    minutes: '',
   });
   const [deleteTarget, setDeleteTarget] = useState<EstudoItem | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -224,7 +272,6 @@ export default function EstudosPage() {
     }
   };
 
-  // Alterna com 1 clique se uma certificação CONCLUÍDA deve ficar privada no Perfil Público
   const handleToggleCertPrivacy = async (estudo: EstudoItem) => {
     if (togglingCertPrivacyId) return;
     setTogglingCertPrivacyId(estudo._id);
@@ -261,10 +308,20 @@ export default function EstudosPage() {
     }
   };
 
+  // Exibe datas sempre em dd/mm/yyyy
   const formatDate = (dateString?: string) => {
     if (!dateString) return '—';
-    return new Date(dateString).toLocaleDateString('pt-BR', { timeZone: 'UTC' });
+    const br = formatISOToBR(dateString);
+    return br || '—';
   };
+
+  const formatCurrencyBRL = (value = 0) =>
+    Number(value || 0).toLocaleString('pt-BR', {
+      style: 'currency',
+      currency: 'BRL',
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
 
   const formatHoursMinutes = (decimalHours = 0) => {
     const totalMinutes = Math.round(decimalHours * 60);
@@ -313,8 +370,14 @@ export default function EstudosPage() {
     setCategoryName(estudo.categoryId?.name || '');
     setStatus(estudo.status || 'Em Andamento');
     setIsPrivateOnProfile(Boolean(estudo.isPrivateOnProfile));
-    setInvestment(estudo.investment ? String(estudo.investment) : '');
-    setManualHours(estudo.manualHours ? String(Number(estudo.manualHours.toFixed(2))) : '');
+    setInvestmentText(numberToBRLInput(estudo.investment));
+
+    const totalMins = Math.round((estudo.manualHours || 0) * 60);
+    const hrs = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
+    setFormHours(hrs > 0 ? String(hrs) : mins > 0 ? '0' : '');
+    setFormMinutes(mins > 0 ? String(mins) : '');
+
     setStartDate(estudo.startDate ? estudo.startDate.split('T')[0] : '');
     setEndDate(estudo.endDate ? estudo.endDate.split('T')[0] : '');
     setCertificationDate(estudo.certificationDate ? estudo.certificationDate.split('T')[0] : '');
@@ -328,8 +391,9 @@ export default function EstudosPage() {
     setCategoryName('');
     setStatus('Em Andamento');
     setIsPrivateOnProfile(false);
-    setInvestment('');
-    setManualHours('');
+    setInvestmentText('');
+    setFormHours('');
+    setFormMinutes('');
     setStartDate('');
     setEndDate('');
     setCertificationDate('');
@@ -345,6 +409,12 @@ export default function EstudosPage() {
       showToast('O nome do estudo/trilha é obrigatório.', 'error');
       return;
     }
+
+    const hrsInt = Math.max(0, parseInt(formHours || '0', 10) || 0);
+    const minsInt = Math.max(0, parseInt(formMinutes || '0', 10) || 0);
+    const computedManualHours = hrsInt + minsInt / 60;
+    const parsedInvestment = parseBRLInputToNumber(investmentText);
+
     setIsSaving(true);
 
     const bodyData = {
@@ -353,8 +423,8 @@ export default function EstudosPage() {
       categoryName: categoryName || 'Estudo Livre & Geral',
       status,
       isPrivateOnProfile: status === 'Concluída' ? isPrivateOnProfile : false,
-      investment,
-      manualHours,
+      investment: parsedInvestment,
+      manualHours: computedManualHours,
       startDate,
       endDate,
       certificationDate,
@@ -405,9 +475,12 @@ export default function EstudosPage() {
   };
 
   const handleAddHoursSubmit = async () => {
-    const hoursToAdd = Number(addHoursPopup.hours);
-    if (!addHoursPopup.estudo || !Number.isFinite(hoursToAdd) || hoursToAdd <= 0) {
-      showToast('Informe uma quantidade de horas válida.', 'error');
+    const h = Math.max(0, parseInt(addHoursPopup.hours || '0', 10) || 0);
+    const m = Math.max(0, parseInt(addHoursPopup.minutes || '0', 10) || 0);
+    const hoursToAdd = h + m / 60;
+
+    if (!addHoursPopup.estudo || hoursToAdd <= 0) {
+      showToast('Informe ao menos horas ou minutos para somar.', 'error');
       return;
     }
 
@@ -425,8 +498,9 @@ export default function EstudosPage() {
         }),
       });
       if (res.ok) {
-        showToast(`+${hoursToAdd}h adicionadas em "${addHoursPopup.estudo.name}"!`, 'success');
-        setAddHoursPopup({ isOpen: false, estudo: null, hours: '' });
+        const addedLabel = `${h > 0 ? `${h}h ` : ''}${m > 0 ? `${m}m` : ''}`.trim();
+        showToast(`+${addedLabel} adicionadas em "${addHoursPopup.estudo.name}"!`, 'success');
+        setAddHoursPopup({ isOpen: false, estudo: null, hours: '', minutes: '' });
         fetchEstudos();
       } else {
         const errData = await res.json().catch(() => null);
@@ -440,11 +514,18 @@ export default function EstudosPage() {
     }
   };
 
-  const addQuickHours = (amount: number) => {
-    setAddHoursPopup((prev) => ({
-      ...prev,
-      hours: String(Number(((Number(prev.hours || 0) || 0) + amount).toFixed(2))),
-    }));
+  const addQuickPopupMinutes = (minsToAdd: number) => {
+    setAddHoursPopup((prev) => {
+      const currTotalMins =
+        Math.max(0, parseInt(prev.hours || '0', 10) || 0) * 60 +
+        Math.max(0, parseInt(prev.minutes || '0', 10) || 0);
+      const nextMins = currTotalMins + minsToAdd;
+      return {
+        ...prev,
+        hours: String(Math.floor(nextMins / 60)),
+        minutes: String(nextMins % 60),
+      };
+    });
   };
 
   const totalInProgress = estudos.filter((e) => (e.status || 'Em Andamento') === 'Em Andamento').length;
@@ -518,17 +599,17 @@ export default function EstudosPage() {
         </div>
       )}
 
-      {/* POPUP DE ADICIONAR HORAS */}
+      {/* POPUP DE ADICIONAR HORAS E MINUTOS INTUITIVO */}
       {addHoursPopup.isOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-4 animate-in fade-in duration-200">
-          <div className="bg-[#0d1d17] border border-emerald-500/20 p-6 rounded-3xl w-full max-w-[340px] shadow-2xl relative overflow-hidden animate-in zoom-in-95 duration-200">
+          <div className="bg-[#0d1d17] border border-emerald-500/20 p-6 rounded-3xl w-full max-w-[360px] shadow-2xl relative overflow-hidden animate-in zoom-in-95 duration-200">
             <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-emerald-400 to-teal-400" />
 
             <div className="flex items-start justify-between gap-2 mb-1">
-              <h3 className="text-lg font-bold text-white">Adicionar Horas</h3>
+              <h3 className="text-lg font-bold text-white">Somar Tempo na Trilha</h3>
               <button
                 type="button"
-                onClick={() => setAddHoursPopup({ isOpen: false, estudo: null, hours: '' })}
+                onClick={() => setAddHoursPopup({ isOpen: false, estudo: null, hours: '', minutes: '' })}
                 className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
               >
                 <X size={16} />
@@ -539,36 +620,57 @@ export default function EstudosPage() {
             </p>
 
             <div className="grid grid-cols-4 gap-2 mb-4">
-              {[0.5, 1, 2, 5].map((amt) => (
+              {[
+                { label: '+30m', mins: 30 },
+                { label: '+1h', mins: 60 },
+                { label: '+2h', mins: 120 },
+                { label: '+5h', mins: 300 },
+              ].map((preset) => (
                 <button
-                  key={amt}
+                  key={preset.label}
                   type="button"
-                  onClick={() => addQuickHours(amt)}
+                  onClick={() => addQuickPopupMinutes(preset.mins)}
                   className="bg-[#07110e] border border-[#193329] hover:border-emerald-500/50 hover:bg-emerald-500/10 text-emerald-300 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer"
                 >
-                  +{amt === 0.5 ? '30m' : `${amt}h`}
+                  {preset.label}
                 </button>
               ))}
             </div>
 
-            <div className="flex items-center gap-3 mb-6 bg-[#07110e] border border-[#193329] rounded-2xl px-4 py-3 focus-within:border-emerald-500/60 transition-colors">
-              <input
-                type="number"
-                step="0.25"
-                min="0"
-                value={addHoursPopup.hours}
-                onChange={(e) => setAddHoursPopup({ ...addHoursPopup, hours: e.target.value })}
-                className="w-full bg-transparent text-white text-center text-3xl font-mono font-bold outline-none"
-                placeholder="0"
-                autoFocus
-              />
-              <span className="text-slate-500 font-bold text-lg">h</span>
+            <div className="grid grid-cols-2 gap-3 mb-6">
+              <div className="flex items-center gap-2 bg-[#07110e] border border-[#193329] rounded-2xl px-3.5 py-2.5 focus-within:border-emerald-500/60 transition-colors">
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={addHoursPopup.hours}
+                  onChange={(e) => setAddHoursPopup({ ...addHoursPopup, hours: e.target.value })}
+                  className="w-full bg-transparent text-white text-center text-2xl font-mono font-bold outline-none"
+                  placeholder="0"
+                  autoFocus
+                />
+                <span className="text-slate-500 font-bold text-xs uppercase">hrs</span>
+              </div>
+
+              <div className="flex items-center gap-2 bg-[#07110e] border border-[#193329] rounded-2xl px-3.5 py-2.5 focus-within:border-emerald-500/60 transition-colors">
+                <input
+                  type="number"
+                  min="0"
+                  max="59"
+                  step="1"
+                  value={addHoursPopup.minutes}
+                  onChange={(e) => setAddHoursPopup({ ...addHoursPopup, minutes: e.target.value })}
+                  className="w-full bg-transparent text-white text-center text-2xl font-mono font-bold outline-none"
+                  placeholder="0"
+                />
+                <span className="text-slate-500 font-bold text-xs uppercase">min</span>
+              </div>
             </div>
 
             <div className="flex justify-between gap-2.5">
               <button
                 type="button"
-                onClick={() => setAddHoursPopup({ isOpen: false, estudo: null, hours: '' })}
+                onClick={() => setAddHoursPopup({ isOpen: false, estudo: null, hours: '', minutes: '' })}
                 className="flex-1 py-2.5 text-slate-400 hover:text-white hover:bg-white/5 rounded-xl transition-colors font-medium text-sm cursor-pointer"
               >
                 Cancelar
@@ -707,10 +809,8 @@ export default function EstudosPage() {
           <div className="bg-[#0d1c16]/90 border border-[#193329] rounded-3xl p-4 sm:p-5 flex items-center justify-between">
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Investimento Privado</p>
-              <p className="text-2xl font-bold text-white mt-1">
-                {totalInvestment > 0
-                  ? totalInvestment.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 })
-                  : 'R$ 0'}
+              <p className="text-xl sm:text-2xl font-bold text-white mt-1">
+                {formatCurrencyBRL(totalInvestment)}
               </p>
             </div>
             <div className="w-10 h-10 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
@@ -754,13 +854,13 @@ export default function EstudosPage() {
               </p>
               <ul className="list-disc pl-5 space-y-1 text-slate-300/90 leading-relaxed">
                 <li>
-                  <strong>Apenas o Nome é obrigatório.</strong> Você pode cadastrar certificações oficiais, cursos, laboratórios ou idiomas.
+                  <strong>Apenas o Nome é obrigatório.</strong> Todas as datas seguem o formato brasileiro <code>dd/mm/aaaa</code> (clique em qualquer área do campo para abrir o calendário ou digite os números).
                 </li>
                 <li>
-                  <strong>Exibição no Perfil Público:</strong> somente certificações com status <em>Concluída</em> aparecem no seu Perfil Público — e você pode marcar qualquer uma delas como <strong>Privada no Perfil</strong> caso não queira exibi-la.
+                  <strong>Horas e Minutos separados:</strong> informe horas e minutos livremente, sem precisar calcular casas decimais.
                 </li>
                 <li>
-                  <strong>Meta de Conclusão da Trilha:</strong> objetivo pessoal para concluir a trilha de estudos (ajustável quando precisar).
+                  <strong>Investimento em Reais (R$):</strong> utilize vírgula para os centavos (ex: <code>1.650,00</code> ou <code>850,50</code>).
                 </li>
               </ul>
             </div>
@@ -872,20 +972,39 @@ export default function EstudosPage() {
               </select>
             </div>
 
+            {/* HORAS E MINUTOS SEPARADOS E INTUITIVOS (sem validação decimal travada!) */}
             <div className="space-y-1.5">
               <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center">
-                Horas Acumuladas na Trilha
-                <FieldInfo text="Total de horas já dedicadas a esta trilha. As sessões salvas pelo cronômetro ou registro manual vinculado somam aqui automaticamente." />
+                Tempo Acumulado na Trilha
+                <FieldInfo text="Informe horas e minutos separadamente (ex: 48 horas e 15 minutos). As sessões do cronômetro e lançamentos manuais vinculados também somam aqui automaticamente." />
               </label>
-              <input
-                type="number"
-                step="0.25"
-                min="0"
-                value={manualHours}
-                onChange={(e) => setManualHours(e.target.value)}
-                className="w-full bg-[#07110e] border border-[#193329] focus:border-emerald-500/60 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-600 outline-none transition-colors"
-                placeholder="Ex: 12.5"
-              />
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="flex items-center bg-[#07110e] border border-[#193329] focus-within:border-emerald-500/60 rounded-xl px-3.5 py-2.5 transition-colors">
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={formHours}
+                    onChange={(e) => setFormHours(e.target.value)}
+                    className="w-full bg-transparent text-sm font-mono text-slate-100 placeholder:text-slate-600 outline-none"
+                    placeholder="0"
+                  />
+                  <span className="text-xs font-bold text-slate-500 ml-1.5">horas</span>
+                </div>
+                <div className="flex items-center bg-[#07110e] border border-[#193329] focus-within:border-emerald-500/60 rounded-xl px-3.5 py-2.5 transition-colors">
+                  <input
+                    type="number"
+                    min="0"
+                    max="59"
+                    step="1"
+                    value={formMinutes}
+                    onChange={(e) => setFormMinutes(e.target.value)}
+                    className="w-full bg-transparent text-sm font-mono text-slate-100 placeholder:text-slate-600 outline-none"
+                    placeholder="0"
+                  />
+                  <span className="text-xs font-bold text-slate-500 ml-1.5">min</span>
+                </div>
+              </div>
             </div>
 
             {/* Opção de privar individualmente quando o status é Concluída */}
@@ -930,69 +1049,55 @@ export default function EstudosPage() {
             <div className="space-y-1.5">
               <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center">
                 Data de Início
-                <FieldInfo text="Data em que você começou a estudar para esta trilha ou certificação." />
+                <FieldInfo text="Data em que você começou a estudar para esta trilha ou certificação (formato dd/mm/aaaa)." />
               </label>
-              <input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="w-full bg-[#07110e] border border-[#193329] focus:border-emerald-500/60 rounded-xl px-4 py-2.5 text-sm text-slate-200 outline-none [&::-webkit-calendar-picker-indicator]:filter [&::-webkit-calendar-picker-indicator]:invert-[0.8]"
-              />
+              <DateInputBR value={startDate} onChange={setStartDate} />
             </div>
 
             <div className="space-y-1.5">
               <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center">
                 Meta de Conclusão da Trilha
-                <FieldInfo text="Sua meta pessoal para finalizar o estudo desta trilha ou realizar a prova. Você pode reajustar essa meta a qualquer momento aqui ou no Dashboard." />
+                <FieldInfo text="Sua meta pessoal para finalizar o estudo desta trilha ou realizar a prova. Essa data também fica visível para consulta no seu Dashboard." />
               </label>
-              <input
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                className="w-full bg-[#07110e] border border-[#193329] focus:border-emerald-500/60 rounded-xl px-4 py-2.5 text-sm text-slate-200 outline-none [&::-webkit-calendar-picker-indicator]:filter [&::-webkit-calendar-picker-indicator]:invert-[0.8]"
-              />
+              <DateInputBR value={endDate} onChange={setEndDate} />
             </div>
 
             <div className="space-y-1.5">
               <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center">
                 Data da Certificação (Aprovação)
-                <FieldInfo text="Opcional. Preencha quando conquistar a aprovação na prova oficial ou emitir o certificado final." />
+                <FieldInfo text="Opcional. Preencha quando conquistar a aprovação na prova oficial ou emitir o certificado final (dd/mm/aaaa)." />
               </label>
-              <input
-                type="date"
-                value={certificationDate}
-                onChange={(e) => setCertificationDate(e.target.value)}
-                className="w-full bg-[#07110e] border border-[#193329] focus:border-emerald-500/60 rounded-xl px-4 py-2.5 text-sm text-slate-200 outline-none [&::-webkit-calendar-picker-indicator]:filter [&::-webkit-calendar-picker-indicator]:invert-[0.8]"
-              />
+              <DateInputBR value={certificationDate} onChange={setCertificationDate} />
             </div>
 
             <div className="space-y-1.5">
               <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center">
                 Validade / Data de Expiração
-                <FieldInfo text="Opcional. Informe quando a certificação expira para receber um alerta automático de renovação com 90 dias de antecedência." />
+                <FieldInfo text="Opcional. Informe quando a certificação expira (dd/mm/aaaa) para receber um alerta automático de renovação com 90 dias de antecedência." />
               </label>
-              <input
-                type="date"
-                value={expirationDate}
-                onChange={(e) => setExpirationDate(e.target.value)}
-                className="w-full bg-[#07110e] border border-[#193329] focus:border-emerald-500/60 rounded-xl px-4 py-2.5 text-sm text-slate-200 outline-none [&::-webkit-calendar-picker-indicator]:filter [&::-webkit-calendar-picker-indicator]:invert-[0.8]"
-              />
+              <DateInputBR value={expirationDate} onChange={setExpirationDate} />
             </div>
 
             <div className="space-y-1.5 md:col-span-2">
               <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center">
                 Investimento Total (R$) — Privado
-                <FieldInfo text="Custo total com prova (voucher), cursos ou laboratórios. Este dado é estritamente privado e jamais aparece no seu Perfil Público." />
+                <FieldInfo text="Informe em notação brasileira usando vírgula para centavos (ex: 850,00 ou 1.650,50). Este dado é estritamente privado." />
               </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={investment}
-                onChange={(e) => setInvestment(e.target.value)}
-                className="w-full md:w-1/2 bg-[#07110e] border border-[#193329] focus:border-emerald-500/60 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-600 outline-none transition-colors"
-                placeholder="Ex: 850.00"
-              />
+              <div className="flex items-center w-full md:w-1/2 bg-[#07110e] border border-[#193329] focus-within:border-emerald-500/60 rounded-xl px-4 py-2.5 transition-colors">
+                <span className="text-sm font-bold text-emerald-400/90 mr-2 select-none">R$</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={investmentText}
+                  onChange={(e) => setInvestmentText(sanitizeBRLTyping(e.target.value))}
+                  onBlur={() => {
+                    const num = parseBRLInputToNumber(investmentText);
+                    setInvestmentText(num > 0 ? numberToBRLInput(num) : '');
+                  }}
+                  className="w-full bg-transparent text-sm font-mono text-slate-100 placeholder:text-slate-600 outline-none"
+                  placeholder="Ex: 850,00 ou 1.650,50"
+                />
+              </div>
             </div>
 
             <div className="md:col-span-2 flex justify-end gap-3 pt-3 border-t border-[#162d24]">
@@ -1094,7 +1199,6 @@ export default function EstudosPage() {
                               {estudo.status || 'Em Andamento'}
                             </span>
 
-                            {/* Botão rápido de privacidade exclusiva para Certificações Concluídas */}
                             {isCompleted && (
                               <button
                                 type="button"
@@ -1124,31 +1228,29 @@ export default function EstudosPage() {
                             )}
                           </div>
                         </td>
-                        <td className="px-6 py-4 whitespace-nowrap text-xs">
+                        <td className="px-6 py-4 whitespace-nowrap text-xs font-mono">
                           <div className="text-slate-300">
-                            <span className="text-slate-500">Início: </span>
+                            <span className="font-sans text-slate-500">Início: </span>
                             {formatDate(estudo.startDate)}
                           </div>
                           <div className="text-slate-300 mt-1">
-                            <span className="text-slate-500">Meta: </span>
+                            <span className="font-sans text-slate-500">Meta: </span>
                             {formatDate(estudo.endDate)}
                           </div>
                         </td>
-                        <td className="px-6 py-4 whitespace-nowrap text-xs">
+                        <td className="px-6 py-4 whitespace-nowrap text-xs font-mono">
                           <div className="text-slate-300">
-                            <span className="text-slate-500">Cert.: </span>
+                            <span className="font-sans text-slate-500">Cert.: </span>
                             {formatDate(estudo.certificationDate)}
                           </div>
                           <div className="text-slate-300 mt-1">
-                            <span className="text-slate-500">Exp.: </span>
+                            <span className="font-sans text-slate-500">Exp.: </span>
                             {formatDate(estudo.expirationDate)}
                           </div>
-                          {getExpirationAlert(estudo.expirationDate)}
+                          <div className="font-sans">{getExpirationAlert(estudo.expirationDate)}</div>
                         </td>
-                        <td className="px-6 py-4 text-center font-medium whitespace-nowrap">
-                          {estudo.investment
-                            ? Number(estudo.investment).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-                            : '—'}
+                        <td className="px-6 py-4 text-center font-mono font-medium whitespace-nowrap">
+                          {estudo.investment ? formatCurrencyBRL(estudo.investment) : '—'}
                         </td>
                         <td className="px-6 py-4 text-center whitespace-nowrap">
                           <span className="bg-[#07110e] px-3 py-1.5 rounded-xl border border-[#193329] text-emerald-300 font-mono font-bold text-xs inline-flex items-center gap-1">
@@ -1159,9 +1261,9 @@ export default function EstudosPage() {
                           <div className="flex items-center justify-center gap-2">
                             <button
                               type="button"
-                              onClick={() => setAddHoursPopup({ isOpen: true, estudo, hours: '' })}
+                              onClick={() => setAddHoursPopup({ isOpen: true, estudo, hours: '', minutes: '' })}
                               className="bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500 hover:text-[#06110d] p-2 rounded-xl border border-emerald-500/25 transition-all cursor-pointer"
-                              title="Adicionar Horas"
+                              title="Somar Horas e Minutos"
                             >
                               <Plus size={15} />
                             </button>

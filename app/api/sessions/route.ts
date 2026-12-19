@@ -124,6 +124,8 @@ export async function GET() {
       return NextResponse.json({ sessions }, { status: 200 });
     }
 
+    void Content;
+    void Category;
     await connectDB();
 
     const sessions = await StudySession.find({ userId })

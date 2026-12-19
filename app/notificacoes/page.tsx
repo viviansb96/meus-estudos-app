@@ -65,15 +65,17 @@ export default function NotificacoesPage() {
   };
 
   const formatRelativeDate = (iso: string) => {
+    const fmtBR = () =>
+      new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
     if (!referenceNow) {
-      return new Date(iso).toLocaleDateString('pt-BR');
+      return fmtBR();
     }
     const diffMs = referenceNow - new Date(iso).getTime();
     const diffMin = Math.max(1, Math.floor(diffMs / 60000));
     if (diffMin < 60) return `há ${diffMin} min`;
     const diffHrs = Math.floor(diffMin / 60);
     if (diffHrs < 24) return `há ${diffHrs}h`;
-    return new Date(iso).toLocaleDateString('pt-BR');
+    return fmtBR();
   };
 
   return (

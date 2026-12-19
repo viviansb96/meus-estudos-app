@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { auth, clerkClient } from '@clerk/nextjs/server';
 import connectDB from '@/lib/db';
 import UserProfile from '@/models/UserProfile';
+import Category from '@/models/Category';
 import Content from '@/models/Content';
 import StudySession from '@/models/StudySession';
 import {
@@ -35,7 +36,9 @@ function computePublicMetrics(sessions: Array<{ durationInSeconds: number; creat
   const uniqueDates = new Set<string>();
 
   sessions.forEach((s) => {
+    if (!s?.createdAt) return;
     const created = new Date(s.createdAt);
+    if (Number.isNaN(created.getTime())) return;
     const dStr = created.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
     uniqueDates.add(dStr);
 
@@ -162,7 +165,8 @@ export async function GET(request: Request) {
       );
     }
 
-    // Modo Produção (MongoDB)
+    // Modo Produção (MongoDB) — garante que o schema Category esteja registrado em cold-starts serverless antes do populate
+    void Category;
     await connectDB();
     const setting = await UserProfile.findOne({ userId: targetUserId }).lean();
     const isPublic = Boolean(setting?.isPublic);
